@@ -89,6 +89,7 @@
 #include "WhoAction.h"
 #include "WipeAction.h"
 #include "WtsAction.h"
+#include "DungeonLeadActions.h"
 
 class ChatActionContext : public NamedObjectContext<Action>
 {
@@ -159,6 +160,9 @@ public:
         creators["runaway chat shortcut"] = &ChatActionContext::runaway_chat_shortcut;
         creators["move from group chat shortcut"] = &ChatActionContext::move_from_group_chat_shortcut;
         creators["grind chat shortcut"] = &ChatActionContext::grind_chat_shortcut;
+        creators["startdungeon chat shortcut"] = &ChatActionContext::startdung_chat_shortcut;
+        creators["stopdungeon chat shortcut"] = &ChatActionContext::stopdung_chat_shortcut;
+        creators["canarytest chat shortcut"] = &ChatActionContext::canarytest_chat_shortcut;
         creators["tank attack chat shortcut"] = &ChatActionContext::tank_attack_chat_shortcut;
         creators["gossip hello"] = &ChatActionContext::gossip_hello;
         creators["cast custom spell"] = &ChatActionContext::cast_custom_spell;
@@ -244,6 +248,9 @@ private:
     static Action* cast_custom_nc_spell(PlayerbotAI* botAI) { return new CastCustomNcSpellAction(botAI); }
     static Action* tank_attack_chat_shortcut(PlayerbotAI* botAI) { return new TankAttackChatShortcutAction(botAI); }
     static Action* grind_chat_shortcut(PlayerbotAI* botAI) { return new GrindChatShortcutAction(botAI); }
+    static Action* startdung_chat_shortcut(PlayerbotAI* botAI) { return new StartDungChatShortcutAction(botAI); }
+    static Action* stopdung_chat_shortcut(PlayerbotAI* botAI) { return new StopDungChatShortcutAction(botAI); }
+    static Action* canarytest_chat_shortcut(PlayerbotAI* botAI) { return new CanaryTestChatShortcutAction(botAI); }
     static Action* flee_chat_shortcut(PlayerbotAI* botAI) { return new FleeChatShortcutAction(botAI); }
     static Action* runaway_chat_shortcut(PlayerbotAI* botAI) { return new GoawayChatShortcutAction(botAI); }
     static Action* stay_chat_shortcut(PlayerbotAI* botAI) { return new StayChatShortcutAction(botAI); }

@@ -115,6 +115,16 @@ public:
         targetPosRecalcDistance, farDistance, healDistance, aggroDistance;
     uint32 criticalHealth, lowHealth, mediumHealth, almostFullHealth;
     uint32 lowMana, mediumMana, highMana;
+    uint32 dungeonLeadHealerManaPct, dungeonLeadStuckSeconds, dungeonLeadCcTimeoutSeconds;
+    bool dungeonLeadDebugDefault;
+    float dungeonLeadLeash, dungeonLeadArriveDistance;
+    bool dungeonLeadSkipOptional, dungeonLeadMarkCc;
+    // AutoBot Canary (unattended dungeon-lead testing) - see DungeonLeadCanary.h. Off by default
+    // (Enabled=false, AllowedLfgIds empty) so a fresh checkout of this patch never auto-starts
+    // anything; a server operator opts in one dungeon at a time.
+    bool dungeonLeadCanaryEnabled;
+    uint32 dungeonLeadCanaryMaxConcurrent, dungeonLeadCanaryTimeoutMinutes;
+    std::string dungeonLeadCanaryAllowedLfgIds;
     bool autoSaveMana;
     uint32 saveManaThreshold;
     AutoPartyBuffMode autoGreaterBlessings;

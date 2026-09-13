@@ -2735,6 +2735,16 @@ void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
         // simplicity. line marked for removal.
         player->SetPvP(sWorld->IsPvPRealm());
     }
+    else if (IsAddclassBot(player))
+    {
+        // Dungeon Lead test infrastructure (see docs/architecture/ in the dungeon-lead patch repo):
+        // a masterless AddClass bot (added via AddPlayerBot(guid, 0), no live player session) is
+        // neither a random bot nor a real human - without this branch it fell into the `else`
+        // below and was pushed into `players`, the same collection real human logins use for
+        // population/LFG-queue observation elsewhere in this class. Confirmed by reading this
+        // function before writing the fix, not assumed.
+        player->SetPvP(sWorld->IsPvPRealm());
+    }
     else
     {
         players.push_back(player);

@@ -11,6 +11,9 @@
 #include "Config.h"
 #include "DatabaseEnv.h"
 #include "DatabaseLoader.h"
+#include "DungeonLeadActions.h"
+#include "DungeonLeadCanary.h"
+#include "DungeonTestBotPool.h"
 #include "GuildTaskMgr.h"
 #include "PlayerScript.h"
 #include "PlayerbotAIConfig.h"
@@ -370,6 +373,23 @@ public:
     {
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
+
+        // Dungeon Lead reconciliation loop: continuously re-asserts the desired strategy state for
+        // every active dungeon-lead session (self-throttled internally to ~2s) - see its own
+        // comment in DungeonLeadActions.cpp for why this needs to live here, outside any bot's own
+        // Strategy/Engine state, rather than as a one-shot delay/retry inside the "startdungeon"
+        // action itself.
+        DungeonLead::GuardActiveSessions();
+
+        // AutoBot Canary: off by default (AiPlayerbot.DungeonLead.CanaryEnabled=false) and a no-op
+        // in that case beyond the one config read - see DungeonLeadCanary.h for what it does when
+        // an operator turns it on.
+        DungeonLead::CanaryTick();
+
+        // Targeted unattended testing (Phase 1, DungeonTestBotPool): advances any in-flight test
+        // bot lease (LoggingIn -> Preparing -> Ready/Failed). A no-op unless an operator actually
+        // called .playerbots testbotpool acquire - see DungeonTestBotPool.h.
+        DungeonLead::TestBotPoolTick();
     }
 };
 
