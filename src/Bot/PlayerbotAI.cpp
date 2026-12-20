@@ -1676,9 +1676,7 @@ void PlayerbotAI::DoNextAction(bool min)
 
     if (minimal)
     {
-        if (!bot->isAFK() && !bot->InBattleground() && !HasGameClientMaster())
-            bot->ToggleAFK();
-
+        // Soulcore: keep random bots non-AFK so players do not see fake <AFK> tags.
         SetNextCheckDelay(sPlayerbotAIConfig.PassiveDelay);
         return;
     }
@@ -3195,6 +3193,10 @@ bool PlayerbotAI::TellMasterNoFacing(std::string const text, PlayerbotSecurityLe
         if (currentChat.second - time(nullptr) >= 1)
             type = currentChat.first;
 
+        // Soulcore: suppress robotic internal status whispers (e.g. "AI was reset to defaults", "using [item]").
+        if (type != CHAT_MSG_ADDON && sRandomPlayerbotMgr.IsRandomBot(bot))
+            return true;
+
         WorldPacket data;
         ChatHandler::BuildChatPacket(data, type == CHAT_MSG_ADDON ? CHAT_MSG_PARTY : type,
                                      type == CHAT_MSG_ADDON ? LANG_ADDON : LANG_UNIVERSAL, bot, nullptr, text.c_str());
@@ -3206,6 +3208,9 @@ bool PlayerbotAI::TellMasterNoFacing(std::string const text, PlayerbotSecurityLe
 
 bool PlayerbotAI::TellError(std::string const text, PlayerbotSecurityLevel securityLevel)
 {
+    if (sRandomPlayerbotMgr.IsRandomBot(bot))
+        return false;
+
     Player* master = GetMaster();
     if (!IsTellAllowed(securityLevel) || !master || GET_PLAYERBOT_AI(master))
         return false;
