@@ -4824,6 +4824,15 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
     if (bot->InBattlegroundQueue())
         return true;
 
+    // Keep low-level bots in the 8 racial starter zones continuously active so starting valleys
+    // maintain organic questing/combat flow before real players arrive.
+    if (bot->GetLevel() <= 5)
+    {
+        uint32 z = bot->GetZoneId();
+        if (z == 1 || z == 12 || z == 14 || z == 85 || z == 141 || z == 215 || z == 3430 || z == 3524)
+            return true;
+    }
+
     // bot is in a guild that contains a real player
     if (sPlayerbotAIConfig.BotActiveAloneForceWhenInGuild)
     {

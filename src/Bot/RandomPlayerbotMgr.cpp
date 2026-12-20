@@ -43,6 +43,7 @@
 #include "TravelMgr.h"
 #include "Unit.h"
 #include "World.h"
+#include <cmath>
 #include "WorldSessionMgr.h"
 #include <algorithm>
 #include <boost/thread/thread.hpp>
@@ -294,6 +295,171 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
 
     if (sPlayerbotAIConfig.RandomBotConcentrateInPlayerZone)
         UpdatePlayerZones();
+
+        // Staggered 8-starter-zone living ecology: keep ~10 low-level bots naturally flowing
+        // through each racial starter valley without triggering any mass spawn on player login.
+        {
+            static uint32 s_lastStarterCheck = 0;
+            static uint32 s_nextValleyFlow[8] = {90, 115, 140, 165, 190, 215, 240, 265};
+            uint32 nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+            if (nowSec >= 90 && playerBots.size() >= 100 && nowSec >= s_lastStarterCheck + 30)
+            {
+                s_lastStarterCheck = nowSec;
+
+                struct StarterValley
+                {
+                    uint32 mapId;
+                    uint32 zoneId;
+                    uint32 raceMask;
+                    float x, y, z;
+                };
+                static StarterValley const kValleys[8] = {
+                    {0, 12, (1u << 1), -8949.95f, -132.49f, 83.53f},            // Human (Northshire)
+                    {1, 14, (1u << 2) | (1u << 8), -618.52f, -4251.67f, 38.72f}, // Orc/Troll (Valley of Trials)
+                    {0, 1, (1u << 3) | (1u << 7), -6240.32f, 331.03f, 382.76f},  // Dwarf/Gnome (Coldridge)
+                    {1, 141, (1u << 4), 10311.30f, 832.46f, 1326.41f},           // Night Elf (Shadowglen)
+                    {0, 85, (1u << 5), 1676.71f, 1678.31f, 121.67f},             // Undead (Deathknell)
+                    {1, 215, (1u << 6), -2917.58f, -257.98f, 53.00f},            // Tauren (Camp Narache)
+                    {530, 3430, (1u << 10), 10349.60f, -6357.29f, 33.40f},       // Blood Elf (Sunstrider Isle)
+                    {530, 3524, (1u << 11), -3961.64f, -13931.20f, 100.61f},     // Draenei (Ammen Vale)
+                };
+
+                for (size_t i = 0; i < 8; ++i)
+                {
+                    if (nowSec < s_nextValleyFlow[i])
+                        continue;
+
+                    StarterValley const& v = kValleys[i];
+                    uint32 valleyCount = 0;
+                    for (auto const& kv : playerBots)
+                    {
+                        Player* b = kv.second;
+                        if (!b || !b->IsInWorld() || b->GetLevel() > 5 || b->GetMapId() != v.mapId)
+                            continue;
+                        float dx = b->GetPositionX() - v.x;
+                        float dy = b->GetPositionY() - v.y;
+                        if (dx * dx + dy * dy <= 380.0f * 380.0f)
+                            ++valleyCount;
+                    }
+
+                    if (valleyCount >= 10)
+                    {
+                        s_nextValleyFlow[i] = nowSec + 60;
+                        continue;
+                    }
+
+                    // Check if any real player is within 150 yd of the valley anchor
+                    bool realPlayerAtAnchor = false;
+                    for (Player* rp : players)
+                    {
+                        if (!rp || !rp->IsInWorld())
+                            continue;
+                        if (rp->IsGameMaster() && !rp->isGMVisible())
+                            continue;
+                        if (rp->GetMapId() != v.mapId)
+                            continue;
+                        float dx = rp->GetPositionX() - v.x;
+                        float dy = rp->GetPositionY() - v.y;
+                        if (dx * dx + dy * dy < 150.0f * 150.0f)
+                        {
+                            realPlayerAtAnchor = true;
+                            break;
+                        }
+                    }
+
+                    Map* vMap = sMapMgr->FindMap(v.mapId, 0);
+                    if (!vMap)
+                    {
+                        s_nextValleyFlow[i] = nowSec + 60;
+                        continue;
+                    }
+
+                    // Pick at most 1 eligible matching-race Lv1-3 bot outside any player's sight
+                    Player* candidate = nullptr;
+                    for (auto const& kv : playerBots)
+                    {
+                        Player* b = kv.second;
+                        if (!b || !b->IsInWorld() || !b->IsAlive() || b->IsInCombat())
+                            continue;
+                        if (b->GetGroup() || b->InBattleground() || b->InBattlegroundQueue() || b->IsBeingTeleported())
+                            continue;
+                        if (b->GetLevel() > 3)
+                            continue;
+                        if ((v.raceMask & (1u << b->getRace())) == 0)
+                            continue;
+                        if (b->GetMapId() == v.mapId)
+                        {
+                            float dx = b->GetPositionX() - v.x;
+                            float dy = b->GetPositionY() - v.y;
+                            if (dx * dx + dy * dy <= 380.0f * 380.0f)
+                                continue;
+                        }
+                        PlayerbotAI* bAI = GET_PLAYERBOT_AI(b);
+                        if (!bAI || bAI->HasPlayerNearby(150.0f))
+                            continue;
+                        candidate = b;
+                        break;
+                    }
+
+                    if (!candidate)
+                    {
+                        s_nextValleyFlow[i] = nowSec + 90;
+                        continue;
+                    }
+
+                    bool placed = false;
+                    for (int attempt = 0; attempt < 10; ++attempt)
+                    {
+                        float angle = frand(0.0f, 6.2831853f);
+                        float dist = realPlayerAtAnchor ? frand(155.0f, 220.0f) : frand(8.0f, 28.0f);
+                        float tx = v.x + std::cos(angle) * dist;
+                        float ty = v.y + std::sin(angle) * dist;
+                        float ground = vMap->GetHeight(candidate->GetPhaseMask(), tx, ty, v.z + 15.0f);
+                        if (ground <= INVALID_HEIGHT || std::fabs(ground - v.z) >= 25.0f)
+                            continue;
+                        if (vMap->IsInWater(candidate->GetPhaseMask(), tx, ty, ground, candidate->GetCollisionHeight()))
+                            continue;
+
+                        bool tooCloseToReal = false;
+                        for (Player* rp : players)
+                        {
+                            if (!rp || !rp->IsInWorld())
+                                continue;
+                            if (rp->IsGameMaster() && !rp->isGMVisible())
+                                continue;
+                            if (rp->GetMapId() != v.mapId)
+                                continue;
+                            float dx = rp->GetPositionX() - tx;
+                            float dy = rp->GetPositionY() - ty;
+                            if (dx * dx + dy * dy < 150.0f * 150.0f)
+                            {
+                                tooCloseToReal = true;
+                                break;
+                            }
+                        }
+                        if (tooCloseToReal)
+                            continue;
+
+                        candidate->GetMotionMaster()->Clear();
+                        if (PlayerbotAI* cAI = GET_PLAYERBOT_AI(candidate))
+                        {
+                            cAI->Reset(true);
+                            cAI->SetNextCheckDelay(urand(4000, 12000));
+                        }
+                        candidate->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+                        candidate->TeleportTo(v.mapId, tx, ty, ground + 0.05f, frand(0.0f, 6.2831853f));
+                        candidate->SendMovementFlagUpdate();
+                        s_nextValleyFlow[i] = nowSec + urand(120, 240);
+                        placed = true;
+                        break;
+                    }
+
+                    if (placed)
+                        break; // Max 1 staggered starter arrival per 30s tick
+                    s_nextValleyFlow[i] = nowSec + 60;
+                }
+            }
+        }
 
     /*if (sPlayerbotAIConfig.enablePrototypePerformanceDiff)
     {
@@ -1901,6 +2067,27 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
             bot->SetHomebind(loc, zone->ID);
         }
 
+        // Prevent appearing inside any real player's sight radius (cross-map safe)
+        bool destNearRealPlayer = false;
+        for (Player* realPlayer : players)
+        {
+            if (!realPlayer || !realPlayer->IsInWorld())
+                continue;
+            if (realPlayer->IsGameMaster() && !realPlayer->isGMVisible())
+                continue;
+            if (realPlayer->GetMapId() != loc.GetMapId())
+                continue;
+            float dx = realPlayer->GetPositionX() - x;
+            float dy = realPlayer->GetPositionY() - y;
+            if (dx * dx + dy * dy < 150.0f * 150.0f)
+            {
+                destNearRealPlayer = true;
+                break;
+            }
+        }
+        if (destNearRealPlayer)
+            continue;
+
         // Prevent blink to be detected by visible real players
         if (botAI->HasPlayerNearby(150.0f))
         {
@@ -2942,6 +3129,10 @@ void RandomPlayerbotMgr::OnBotLoginInternal(Player* const bot)
     {
         bot->RemovePlayerFlag(PLAYER_FLAGS_NO_XP_GAIN);
     }
+
+    // Human-like post-loading pause so newly logged-in bots do not sprint on tick 0
+    if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+        botAI->SetNextCheckDelay(urand(4000, 12000));
 }
 
 void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
