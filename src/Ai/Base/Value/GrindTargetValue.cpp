@@ -10,6 +10,7 @@
 #include "ReputationMgr.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
+#include <algorithm>
 
 Unit* GrindTargetValue::Calculate()
 {
@@ -31,7 +32,22 @@ Unit* GrindTargetValue::Calculate()
 Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
 {
     Group* group = bot->GetGroup();
-    Player* master = GetMaster();
+    Player* realMaster = GetMaster();
+    Player* master = realMaster;
+    bool const hasHumanMaster = (realMaster && realMaster != bot && !GET_PLAYERBOT_AI(realMaster));
+
+    if (hasHumanMaster)
+    {
+        if (bot->GetMap() && bot->GetMap()->Instanceable())
+            return nullptr;
+        if (!sPlayerbotAIConfig.HumanPartyAutoPull)
+            return nullptr;
+        if (!realMaster->IsInWorld() || realMaster->GetMapId() != bot->GetMapId() ||
+            realMaster->IsBeingTeleported() || !realMaster->IsAlive() || realMaster->IsMounted() ||
+            realMaster->HasPlayerFlag(PLAYER_FLAGS_RESTING) || realMaster->IsInSanctuary() ||
+            realMaster->GetHealthPct() < 65.0f)
+            return nullptr;
+    }
 
     if (master && (master == bot || master->GetMapId() != bot->GetMapId() || master->IsBeingTeleported() ||
                    !GET_PLAYERBOT_AI(master)))
@@ -90,6 +106,25 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
             if (botAI->HasStrategy("debug grind", BotState::BOT_STATE_NON_COMBAT))
                 botAI->TellMaster(chat->FormatWorldobject(unit) + " ignored (far from master).");
             continue;
+        }
+
+        if (!bot->InBattleground() && hasHumanMaster)
+        {
+            if (unit->GetGUID().IsPlayer())
+                continue;
+            if (ServerFacade::instance().GetDistance2d(realMaster, unit) > sPlayerbotAIConfig.HumanPartyAutoPullRadius)
+                continue;
+            if (Creature* creature = unit->ToCreature())
+            {
+                if (creature->isElite() || creature->isWorldBoss())
+                    continue;
+                if (CreatureTemplate const* cTemplate = creature->GetCreatureTemplate())
+                    if (cTemplate->rank > CREATURE_ELITE_NORMAL)
+                        continue;
+            }
+            uint8 const maxPartyLevel = std::max(realMaster->GetLevel(), bot->GetLevel());
+            if (unit->GetLevel() > maxPartyLevel + 1)
+                continue;
         }
 
         if (!bot->InBattleground() && (int)unit->GetLevel() - (int)bot->GetLevel() > 4 && !unit->GetGUID().IsPlayer())

@@ -746,6 +746,16 @@ bool PlayerbotAIConfig::Initialize()
     TwoRoundsGearInit = sConfigMgr->GetOption<bool>("Playerbots.TwoRoundsGearInit", false);
     SyncQuestWithPlayer = sConfigMgr->GetOption<bool>("Playerbots.SyncQuestWithPlayer", true);
     SyncQuestForPlayer = sConfigMgr->GetOption<bool>("Playerbots.SyncQuestForPlayer", false);
+    SuppressInternalBotWhispers = sConfigMgr->GetOption<bool>("Playerbots.SuppressInternalBotWhispers", true);
+    HumanPartyEnable = sConfigMgr->GetOption<bool>("Playerbots.HumanParty.Enable", true);
+    HumanPartyFreeRadius = sConfigMgr->GetOption<float>("Playerbots.HumanParty.FreeRadius", 20.0f);
+    HumanPartyReactMinMs = sConfigMgr->GetOption<uint32>("Playerbots.HumanParty.ReactMinMs", 1500);
+    HumanPartyReactMaxMs = sConfigMgr->GetOption<uint32>("Playerbots.HumanParty.ReactMaxMs", 4000);
+    HumanPartyCityLeash = sConfigMgr->GetOption<float>("Playerbots.HumanParty.CityLeash", 38.0f);
+    HumanPartyAutoPull = sConfigMgr->GetOption<bool>("Playerbots.HumanParty.AutoPull", true);
+    HumanPartyAutoPullRadius = sConfigMgr->GetOption<float>("Playerbots.HumanParty.AutoPullRadius", 35.0f);
+    HumanPartyQuestCatchupXP = sConfigMgr->GetOption<bool>("Playerbots.HumanParty.QuestCatchupXP", true);
+    HumanPartyQuestCatchupRate = sConfigMgr->GetOption<float>("Playerbots.HumanParty.QuestCatchupRate", 0.85f);
     DropObsoleteQuests = sConfigMgr->GetOption<bool>("Playerbots.DropObsoleteQuests", true);
     AllowLearnTrainerSpells = sConfigMgr->GetOption<bool>("Playerbots.AllowLearnTrainerSpells", true);
     AutoPickTalents = sConfigMgr->GetOption<bool>("Playerbots.AutoPickTalents", true);

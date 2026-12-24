@@ -385,6 +385,16 @@ public:
     bool TwoRoundsGearInit;
     bool SyncQuestWithPlayer;
     bool SyncQuestForPlayer;
+    bool SuppressInternalBotWhispers;
+    bool HumanPartyEnable;
+    float HumanPartyFreeRadius;
+    uint32 HumanPartyReactMinMs;
+    uint32 HumanPartyReactMaxMs;
+    float HumanPartyCityLeash;
+    bool HumanPartyAutoPull;
+    float HumanPartyAutoPullRadius;
+    bool HumanPartyQuestCatchupXP;
+    float HumanPartyQuestCatchupRate;
     bool DropObsoleteQuests;
     bool AllowLearnTrainerSpells;
     bool AutoPickTalents;

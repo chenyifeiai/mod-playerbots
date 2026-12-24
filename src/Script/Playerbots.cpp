@@ -26,10 +26,12 @@
 #include "PlayerbotGuildMgr.h"
 #include "PlayerbotSpellRepository.h"
 #include "PlayerbotWorldThreadProcessor.h"
+#include "QuestDef.h"
 #include "RandomPlayerbotMgr.h"
 #include "ScriptMgr.h"
 #include "ServerScript.h"
 #include "SessionScript.h"
+#include "World.h"
 #include "WorldScript.h"
 #include "cmath"
 
@@ -141,6 +143,7 @@ public:
         PLAYERHOOK_CAN_PLAYER_USE_GUILD_CHAT,
         PLAYERHOOK_CAN_PLAYER_USE_CHANNEL_CHAT,
         PLAYERHOOK_ON_GIVE_EXP,
+        PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST,
         PLAYERHOOK_ON_BEFORE_TELEPORT,
         PLAYERHOOK_ON_MAP_CHANGED
     }) {}
@@ -404,6 +407,47 @@ public:
 
         // otherwise apply bot XP multiplier.
         amount = static_cast<uint32>(std::round(static_cast<float>(amount) * sPlayerbotAIConfig.RandomBotXPRate));
+    }
+
+    void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
+    {
+        if (!sPlayerbotAIConfig.HumanPartyQuestCatchupXP || !player || !quest ||
+            !player->GetSession() || player->GetSession()->IsHeadless())
+            return;
+
+        Group* group = player->GetGroup();
+        if (!group)
+            return;
+
+        uint8 const maxLevel = static_cast<uint8>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL));
+        uint32 const questId = quest->GetQuestId();
+
+        for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
+        {
+            Player* member = gref->GetSource();
+            if (!member || member == player || !member->IsInWorld() || !member->IsAlive())
+                continue;
+
+            if (!PlayerbotsMgr::instance().GetPlayerbotAI(member))
+                continue;
+
+            if (member->GetMapId() != player->GetMapId() || player->GetDistance(member) > 150.0f)
+                continue;
+
+            if (member->GetLevel() >= maxLevel || member->GetLevel() > player->GetLevel())
+                continue;
+
+            if (member->GetQuestStatus(questId) != QUEST_STATUS_NONE || member->GetQuestRewardStatus(questId))
+                continue;
+
+            uint32 xp = quest->XPValue(member->GetLevel());
+            if (xp == 0)
+                xp = quest->XPValue(player->GetLevel());
+
+            xp = static_cast<uint32>(std::round(static_cast<float>(xp) * sPlayerbotAIConfig.HumanPartyQuestCatchupRate));
+            if (xp > 0)
+                member->GiveXP(xp, nullptr, 1.0f, false);
+        }
     }
 };
 

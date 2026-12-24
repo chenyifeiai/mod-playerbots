@@ -10,7 +10,11 @@
 #include "Map.h"
 #include "PlayerbotRepository.h"
 #include "Playerbots.h"
+#include "Random.h"
 #include "ServerFacade.h"
+#include "Timer.h"
+#include <algorithm>
+#include <cmath>
 
 WorldLocation Formation::NullLocation = WorldLocation();
 
@@ -503,8 +507,257 @@ float Formation::GetFollowAngle()
     return start + (0.125f + 1.75f * index / total + (total == 2 ? 0.125f : 0.0f)) * M_PI;
 }
 
+class HumanFormation : public MoveFormation
+{
+public:
+    HumanFormation(PlayerbotAI* botAI) : MoveFormation(botAI, "human") {}
+
+    WorldLocation GetLocation() override
+    {
+        Player* master = GetMaster();
+        Map* map = nullptr;
+        if (!ValidateTargetContext(master, bot, map))
+            return Formation::NullLocation;
+
+        // 1. Inside dungeons, raids, battlegrounds, arenas, or homestead instances: stay compact & predictable.
+        if (map->Instanceable())
+        {
+            catchingUp = false;
+            catchupReadyAtMs = 0;
+            hasCitySpot = false;
+
+            float range = std::max(3.5f, sPlayerbotAIConfig.FollowDistance);
+            float angle = GetFollowAngle();
+            float x = master->GetPositionX() + std::cos(angle) * range;
+            float y = master->GetPositionY() + std::sin(angle) * range;
+            float z = master->GetPositionZ() + master->GetHoverHeight();
+            if (!map->CheckCollisionAndGetValidCoords(master, master->GetPositionX(), master->GetPositionY(),
+                                                      master->GetPositionZ(), x, y, z))
+            {
+                x = master->GetPositionX() + std::cos(angle) * range;
+                y = master->GetPositionY() + std::sin(angle) * range;
+                z = master->GetPositionZ() + master->GetHoverHeight();
+                master->UpdateAllowedPositionZ(x, y, z);
+            }
+            return WorldLocation(master->GetMapId(), x, y, z);
+        }
+
+        // 2. Pure bot-only groups or disabled flag: keep standard near follow.
+        if (GET_PLAYERBOT_AI(master) != nullptr || !sPlayerbotAIConfig.HumanPartyEnable)
+        {
+            float range = sPlayerbotAIConfig.FollowDistance;
+            float angle = GetFollowAngle();
+            float x = master->GetPositionX() + std::cos(angle) * range;
+            float y = master->GetPositionY() + std::sin(angle) * range;
+            float z = master->GetPositionZ() + master->GetHoverHeight();
+            if (!map->CheckCollisionAndGetValidCoords(master, master->GetPositionX(), master->GetPositionY(),
+                                                      master->GetPositionZ(), x, y, z))
+            {
+                x = master->GetPositionX() + std::cos(angle) * range;
+                y = master->GetPositionY() + std::sin(angle) * range;
+                z = master->GetPositionZ() + master->GetHoverHeight();
+                master->UpdateAllowedPositionZ(x, y, z);
+            }
+            return WorldLocation(master->GetMapId(), x, y, z);
+        }
+
+        uint32 const nowMs = getMSTime();
+        EnsurePersonality(nowMs);
+
+        float const dist2d = ServerFacade::instance().GetDistance2d(bot, master);
+
+        // 3. City / inn / sanctuary / rested camp: wander naturally near nearby NPCs instead of clinging.
+        bool const inRestOrSanctuary = master->HasPlayerFlag(PLAYER_FLAGS_RESTING) || master->IsInSanctuary();
+        if (inRestOrSanctuary && dist2d <= sPlayerbotAIConfig.HumanPartyCityLeash)
+        {
+            catchingUp = false;
+            catchupReadyAtMs = 0;
+
+            if (!hasCitySpot || int32(nowMs - cityWanderNextMs) >= 0)
+            {
+                cityWanderNextMs = nowMs + urand(25000, 55000);
+                WorldLocation nextSpot = PickCitySpot(master, map);
+                if (!Formation::IsNullLocation(nextSpot))
+                {
+                    citySpot = nextSpot;
+                    hasCitySpot = true;
+                }
+            }
+
+            if (hasCitySpot)
+            {
+                float const spotDist = bot->GetDistance(citySpot.GetPositionX(), citySpot.GetPositionY(),
+                                                        citySpot.GetPositionZ());
+                if (spotDist <= 3.5f)
+                    return Formation::NullLocation;
+                return citySpot;
+            }
+            return Formation::NullLocation;
+        }
+
+        hasCitySpot = false;
+
+        // 4. Open-world leveling: generous free circle + delayed reaction + varied vanguard/flank/rear offset.
+        float const freeRadius = std::clamp(sPlayerbotAIConfig.HumanPartyFreeRadius + freeRadiusJitter, 10.0f, 35.0f);
+
+        if (!catchingUp)
+        {
+            if (dist2d <= freeRadius)
+            {
+                catchupReadyAtMs = 0;
+                return Formation::NullLocation;
+            }
+
+            if (catchupReadyAtMs == 0)
+            {
+                uint32 const lo = sPlayerbotAIConfig.HumanPartyReactMinMs;
+                uint32 const hi = std::max(lo, sPlayerbotAIConfig.HumanPartyReactMaxMs);
+                catchupReadyAtMs = nowMs + urand(lo, hi);
+                return Formation::NullLocation;
+            }
+
+            if (int32(nowMs - catchupReadyAtMs) < 0)
+                return Formation::NullLocation;
+
+            catchingUp = true;
+            catchupReadyAtMs = 0;
+        }
+
+        if (dist2d <= std::max(styleDist + 2.5f, freeRadius * 0.72f) && !master->isMoving())
+        {
+            catchingUp = false;
+            return Formation::NullLocation;
+        }
+
+        float const heading = master->GetOrientation();
+        float const targetAngle = heading + styleAngleOffset;
+        float const leadAhead = master->isMoving() ? 4.5f : 0.0f;
+        float x = master->GetPositionX() + std::cos(heading) * leadAhead + std::cos(targetAngle) * styleDist;
+        float y = master->GetPositionY() + std::sin(heading) * leadAhead + std::sin(targetAngle) * styleDist;
+        float z = master->GetPositionZ() + master->GetHoverHeight();
+
+        if (!map->CheckCollisionAndGetValidCoords(master, master->GetPositionX(), master->GetPositionY(),
+                                                  master->GetPositionZ(), x, y, z))
+        {
+            x = master->GetPositionX() + std::cos(targetAngle) * styleDist;
+            y = master->GetPositionY() + std::sin(targetAngle) * styleDist;
+            z = master->GetPositionZ() + master->GetHoverHeight();
+            master->UpdateAllowedPositionZ(x, y, z);
+        }
+
+        return WorldLocation(master->GetMapId(), x, y, z);
+    }
+
+    float GetMaxDistance() override
+    {
+        if (bot->GetMap() && bot->GetMap()->Instanceable())
+            return std::max(3.5f, sPlayerbotAIConfig.FollowDistance);
+        return 3.2f;
+    }
+
+private:
+    void EnsurePersonality(uint32 nowMs)
+    {
+        if (styleMode >= 0 && int32(nowMs - styleRefreshAtMs) < 0)
+            return;
+
+        uint32 const seed = styleMode < 0 ? (bot->GetGUID().GetCounter() * 2654435761u) : urand(0, 99999);
+        uint32 const bucket = seed % 100;
+        float const sign = ((seed / 100) % 2 == 0) ? 1.0f : -1.0f;
+
+        if (bucket < 35)
+        {
+            // Vanguard: walks slightly ahead to the left/right
+            styleMode = 0;
+            styleAngleOffset = sign * (0.45f + float(urand(0, 60)) / 100.0f);
+            styleDist = 7.0f + float(urand(0, 60)) / 10.0f;
+        }
+        else if (bucket < 70)
+        {
+            // Flank: walks comfortably beside the player
+            styleMode = 1;
+            styleAngleOffset = sign * (1.20f + float(urand(0, 75)) / 100.0f);
+            styleDist = 8.0f + float(urand(0, 70)) / 10.0f;
+        }
+        else
+        {
+            // Relaxed rear: trails casually off-axis behind
+            styleMode = 2;
+            styleAngleOffset = sign * (2.20f + float(urand(0, 65)) / 100.0f);
+            styleDist = 9.0f + float(urand(0, 70)) / 10.0f;
+        }
+
+        freeRadiusJitter = -2.0f + float(urand(0, 55)) / 10.0f;
+        styleRefreshAtMs = nowMs + urand(150000, 270000);
+    }
+
+    WorldLocation PickCitySpot(Player* master, Map* map)
+    {
+        GuidVector npcs = AI_VALUE(GuidVector, "nearest npcs");
+        std::vector<WorldObject*> candidates;
+        candidates.reserve(16);
+
+        for (ObjectGuid const& guid : npcs)
+        {
+            Unit* unit = botAI->GetUnit(guid);
+            if (!unit || !unit->IsInWorld() || !unit->IsAlive() || unit->GetMapId() != master->GetMapId())
+                continue;
+            if (unit->IsHostileTo(bot) || unit->GetNpcFlags() == UNIT_NPC_FLAG_NONE)
+                continue;
+
+            float const d = ServerFacade::instance().GetDistance2d(master, unit);
+            if (d >= 8.0f && d <= 28.0f)
+                candidates.push_back(unit);
+        }
+
+        float x = master->GetPositionX();
+        float y = master->GetPositionY();
+        float z = master->GetPositionZ() + master->GetHoverHeight();
+
+        if (!candidates.empty())
+        {
+            WorldObject* chosen = candidates[urand(0, static_cast<uint32>(candidates.size() - 1))];
+            float const ang = chosen->GetOrientation() + (float(urand(0, 120)) / 100.0f - 0.6f);
+            float const dist = 2.5f + float(urand(0, 20)) / 10.0f;
+            x = chosen->GetPositionX() + std::cos(ang) * dist;
+            y = chosen->GetPositionY() + std::sin(ang) * dist;
+            z = chosen->GetPositionZ() + master->GetHoverHeight();
+        }
+        else
+        {
+            float const ang = float(urand(0, 628)) / 100.0f;
+            float const dist = 10.0f + float(urand(0, 120)) / 10.0f;
+            x += std::cos(ang) * dist;
+            y += std::sin(ang) * dist;
+        }
+
+        if (!map->CheckCollisionAndGetValidCoords(master, master->GetPositionX(), master->GetPositionY(),
+                                                  master->GetPositionZ(), x, y, z))
+        {
+            master->UpdateAllowedPositionZ(x, y, z);
+        }
+
+        return WorldLocation(master->GetMapId(), x, y, z);
+    }
+
+    uint32 catchupReadyAtMs = 0;
+    bool catchingUp = false;
+    uint32 styleRefreshAtMs = 0;
+    int32 styleMode = -1;
+    float styleAngleOffset = 0.0f;
+    float styleDist = 10.0f;
+    float freeRadiusJitter = 0.0f;
+    uint32 cityWanderNextMs = 0;
+    bool hasCitySpot = false;
+    WorldLocation citySpot = Formation::NullLocation;
+};
+
 FormationValue::FormationValue(PlayerbotAI* botAI)
-    : ManualSetValue<Formation*>(botAI, new ChaosFormation(botAI), "formation")
+    : ManualSetValue<Formation*>(
+          botAI,
+          sPlayerbotAIConfig.HumanPartyEnable ? static_cast<Formation*>(new HumanFormation(botAI))
+                                              : static_cast<Formation*>(new ChaosFormation(botAI)),
+          "formation")
 {
 }
 
@@ -534,6 +787,13 @@ bool FormationValue::Load(std::string const formation)
             delete value;
 
         value = new QueueFormation(botAI);
+    }
+    else if (formation == "human" || (formation == "default" && sPlayerbotAIConfig.HumanPartyEnable))
+    {
+        if (value)
+            delete value;
+
+        value = new HumanFormation(botAI);
     }
     else if (formation == "chaos" || formation == "default")
     {
@@ -618,7 +878,7 @@ bool SetFormationAction::Execute(Event event)
         str << "Invalid formation: |cffff0000" << formation;
         botAI->TellMaster(str);
         botAI->TellMaster(
-            "Please set to any of:|cffffffff chaos (default), near, queue, circle, line, shield, arrow, melee, far");
+            "Please set to any of:|cffffffff human (default), chaos, near, queue, circle, line, shield, arrow, melee, far");
         return false;
     }
 

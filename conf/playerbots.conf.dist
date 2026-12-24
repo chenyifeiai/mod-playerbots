@@ -2789,3 +2789,17 @@ Playerbots.TargetPosRecalcDistance = 0.1
 
 # Allow bots to be summoned near innkeepers
 Playerbots.SummonAtInnkeepersEnabled = 1
+
+# Suppress robotic internal status whispers (e.g. "AI was reset to defaults") for non-self bots
+Playerbots.SuppressInternalBotWhispers = 1
+
+# Living leveling teammate behavior in human-led parties (keeps compact formation inside instances)
+Playerbots.HumanParty.Enable = 1
+Playerbots.HumanParty.FreeRadius = 20.0
+Playerbots.HumanParty.ReactMinMs = 1500
+Playerbots.HumanParty.ReactMaxMs = 4000
+Playerbots.HumanParty.CityLeash = 38.0
+Playerbots.HumanParty.AutoPull = 1
+Playerbots.HumanParty.AutoPullRadius = 35.0
+Playerbots.HumanParty.QuestCatchupXP = 1
+Playerbots.HumanParty.QuestCatchupRate = 0.85

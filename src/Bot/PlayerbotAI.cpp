@@ -543,14 +543,20 @@ void PlayerbotAI::UpdateAIGroupMaster()
 
             if (!bot->InBattleground())
             {
-                botAI->ChangeStrategy("+follow", BOT_STATE_NON_COMBAT);
+                std::string joinStrat = "+follow";
+                if (sPlayerbotAIConfig.HumanPartyEnable && sPlayerbotAIConfig.HumanPartyAutoPull)
+                    joinStrat += ",+grind";
+                botAI->ChangeStrategy(joinStrat, BOT_STATE_NON_COMBAT);
 
-                if (botAI->GetMaster() == botAI->GetGroupLeader())
-                    botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                        "hello_follow", "Hello, I follow you!", {}));
-                else
-                    botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                        "hello", "Hello!", {}));
+                if (!sPlayerbotAIConfig.SuppressInternalBotWhispers)
+                {
+                    if (botAI->GetMaster() == botAI->GetGroupLeader())
+                        botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+                            "hello_follow", "Hello, I follow you!", {}));
+                    else
+                        botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+                            "hello", "Hello!", {}));
+                }
             }
             else
             {
@@ -3193,8 +3199,9 @@ bool PlayerbotAI::TellMasterNoFacing(std::string const text, PlayerbotSecurityLe
         if (currentChat.second - time(nullptr) >= 1)
             type = currentChat.first;
 
-        // Soulcore: suppress robotic internal status whispers (e.g. "AI was reset to defaults", "using [item]").
-        if (type != CHAT_MSG_ADDON && sRandomPlayerbotMgr.IsRandomBot(bot))
+        // Soulcore: suppress robotic internal status whispers (e.g. "AI was reset to defaults", "using [item]") for both random bots and alt bots.
+        if (type != CHAT_MSG_ADDON && sPlayerbotAIConfig.SuppressInternalBotWhispers &&
+            !IsSelfBot(bot) && !HasStrategy("debug", BOT_STATE_NON_COMBAT))
             return true;
 
         WorldPacket data;
@@ -3208,7 +3215,8 @@ bool PlayerbotAI::TellMasterNoFacing(std::string const text, PlayerbotSecurityLe
 
 bool PlayerbotAI::TellError(std::string const text, PlayerbotSecurityLevel securityLevel)
 {
-    if (sRandomPlayerbotMgr.IsRandomBot(bot))
+    if (sPlayerbotAIConfig.SuppressInternalBotWhispers && !IsSelfBot(bot) &&
+        !HasStrategy("debug", BOT_STATE_NON_COMBAT))
         return false;
 
     Player* master = GetMaster();

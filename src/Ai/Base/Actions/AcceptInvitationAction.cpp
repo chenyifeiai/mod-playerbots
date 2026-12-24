@@ -48,10 +48,14 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
     // PlayerbotRepository::instance().Save(botAI);
 
     botAI->ResetStrategies();
-    botAI->ChangeStrategy("+follow,-lfg,-bg", BOT_STATE_NON_COMBAT);
+    std::string joinStrat = "+follow,-lfg,-bg";
+    if (sPlayerbotAIConfig.HumanPartyEnable && sPlayerbotAIConfig.HumanPartyAutoPull && !bot->InBattleground())
+        joinStrat += ",+grind";
+    botAI->ChangeStrategy(joinStrat, BOT_STATE_NON_COMBAT);
     botAI->Reset();
 
-    botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault("hello", "Hello", {}));
+    if (!sPlayerbotAIConfig.SuppressInternalBotWhispers)
+        botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault("hello", "Hello", {}));
 
     if (sPlayerbotAIConfig.SummonWhenGroup && bot->GetDistance(inviter) > sPlayerbotAIConfig.SightDistance)
     {
