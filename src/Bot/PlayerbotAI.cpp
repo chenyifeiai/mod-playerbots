@@ -544,8 +544,13 @@ void PlayerbotAI::UpdateAIGroupMaster()
             if (!bot->InBattleground())
             {
                 std::string joinStrat = "+follow";
-                if (sPlayerbotAIConfig.HumanPartyEnable && sPlayerbotAIConfig.HumanPartyAutoPull)
-                    joinStrat += ",+grind";
+                if (sPlayerbotAIConfig.HumanPartyEnable)
+                {
+                    if (sPlayerbotAIConfig.HumanPartyAutoPull)
+                        joinStrat += ",+grind";
+                    if (sPlayerbotAIConfig.EnableNewRpgStrategy)
+                        joinStrat += ",+new rpg";
+                }
                 botAI->ChangeStrategy(joinStrat, BOT_STATE_NON_COMBAT);
 
                 if (!sPlayerbotAIConfig.SuppressInternalBotWhispers)

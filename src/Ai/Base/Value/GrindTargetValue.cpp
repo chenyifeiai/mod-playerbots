@@ -5,6 +5,7 @@
  */
 
 #include "GrindTargetValue.h"
+#include "Formations.h"
 #include "NewRpgInfo.h"
 #include "Playerbots.h"
 #include "ReputationMgr.h"
@@ -42,10 +43,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
             return nullptr;
         if (!sPlayerbotAIConfig.HumanPartyAutoPull)
             return nullptr;
-        if (!realMaster->IsInWorld() || realMaster->GetMapId() != bot->GetMapId() ||
-            realMaster->IsBeingTeleported() || !realMaster->IsAlive() || realMaster->IsMounted() ||
-            realMaster->HasPlayerFlag(PLAYER_FLAGS_RESTING) || realMaster->IsInSanctuary() ||
-            realMaster->GetHealthPct() < 65.0f)
+        if (bot->IsInSanctuary())
+            return nullptr;
+        Formation* formation = AI_VALUE(Formation*, "formation");
+        if (formation && formation->getName() != "human")
             return nullptr;
     }
 
@@ -112,8 +113,6 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
         {
             if (unit->GetGUID().IsPlayer())
                 continue;
-            if (ServerFacade::instance().GetDistance2d(realMaster, unit) > sPlayerbotAIConfig.HumanPartyAutoPullRadius)
-                continue;
             if (Creature* creature = unit->ToCreature())
             {
                 if (creature->isElite() || creature->isWorldBoss())
@@ -122,8 +121,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
                     if (cTemplate->rank > CREATURE_ELITE_NORMAL)
                         continue;
             }
-            uint8 const maxPartyLevel = std::max(realMaster->GetLevel(), bot->GetLevel());
-            if (unit->GetLevel() > maxPartyLevel + 1)
+            if (unit->GetLevel() > bot->GetLevel() + 2)
                 continue;
         }
 

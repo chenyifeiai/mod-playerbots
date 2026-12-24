@@ -667,12 +667,17 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
     else
         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.NonCombatStrategies);
 
-    if (!player->InBattleground() && sPlayerbotAIConfig.HumanPartyEnable && sPlayerbotAIConfig.HumanPartyAutoPull)
+    if (!player->InBattleground() && sPlayerbotAIConfig.HumanPartyEnable)
     {
         if (Player* master = facade->GetMaster())
         {
             if (master != player && !GET_PLAYERBOT_AI(master))
-                nonCombatEngine->addStrategy("grind", false);
+            {
+                if (sPlayerbotAIConfig.HumanPartyAutoPull)
+                    nonCombatEngine->addStrategy("grind", false);
+                if (sPlayerbotAIConfig.EnableNewRpgStrategy)
+                    nonCombatEngine->addStrategy("new rpg", false);
+            }
         }
     }
 

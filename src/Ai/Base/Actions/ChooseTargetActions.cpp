@@ -9,6 +9,7 @@
 #include "Battleground.h"
 #include "ChooseRpgTargetAction.h"
 #include "Event.h"
+#include "Formations.h"
 #include "LootObjectStack.h"
 #include "NewRpgStrategy.h"
 #include "Playerbots.h"
@@ -171,17 +172,15 @@ bool AttackAnythingAction::isUseful()
                 return false;
             if (!sPlayerbotAIConfig.HumanPartyAutoPull)
                 return false;
-            if (!realMaster->IsInWorld() || realMaster->GetMapId() != bot->GetMapId() ||
-                !realMaster->IsAlive() || realMaster->IsMounted() ||
-                realMaster->HasPlayerFlag(PLAYER_FLAGS_RESTING) || realMaster->IsInSanctuary() ||
-                realMaster->GetHealthPct() < 65.0f)
+            if (bot->IsInSanctuary())
+                return false;
+            Formation* formation = AI_VALUE(Formation*, "formation");
+            if (formation && formation->getName() != "human")
                 return false;
             if (bot->GetHealthPct() < 70.0f)
                 return false;
             if (bot->getPowerType() == POWER_MANA && bot->GetMaxPower(POWER_MANA) > 0 &&
                 (bot->GetPower(POWER_MANA) * 100 / bot->GetMaxPower(POWER_MANA)) < 40)
-                return false;
-            if (ServerFacade::instance().GetDistance2d(realMaster, target) > sPlayerbotAIConfig.HumanPartyAutoPullRadius)
                 return false;
             if (target->GetGUID().IsPlayer())
                 return false;
@@ -192,8 +191,7 @@ bool AttackAnythingAction::isUseful()
                 if (CreatureTemplate const* cTemplate = creature->GetCreatureTemplate())
                     if (cTemplate->rank > CREATURE_ELITE_NORMAL)
                         return false;
-                uint8 const maxPartyLevel = std::max(realMaster->GetLevel(), bot->GetLevel());
-                if (creature->GetLevel() > maxPartyLevel + 1)
+                if (creature->GetLevel() > bot->GetLevel() + 2)
                     return false;
             }
         }

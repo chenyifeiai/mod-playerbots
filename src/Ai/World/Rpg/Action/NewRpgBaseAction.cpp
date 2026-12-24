@@ -8,6 +8,7 @@
 #include "BroadcastHelper.h"
 #include "ChatHelper.h"
 #include "Creature.h"
+#include "Formations.h"
 #include "GameObject.h"
 #include "GatherNodeMgr.h"
 #include "GossipDef.h"
@@ -39,6 +40,33 @@
 #include "Timer.h"
 #include "TravelMgr.h"
 #include "G3D/Vector2.h"
+
+bool NewRpgBaseAction::isUseful()
+{
+    Player* master = botAI->GetMaster();
+    bool const hasHumanMaster = (master && master != bot && !GET_PLAYERBOT_AI(master));
+    if (!hasHumanMaster)
+        return true;
+
+    if (!sPlayerbotAIConfig.HumanPartyEnable)
+        return false;
+
+    // Suspend autonomous questing/wandering inside dungeons, raids, BGs, arenas, or homestead instances.
+    if (bot->GetMap() && bot->GetMap()->Instanceable())
+        return false;
+
+    // Suspend when ordered to stay (camp/homestead guard or explicit stay command).
+    if (botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT))
+        return false;
+
+    // Suspend whenever player explicitly switched away from open-world free mode ("human" formation),
+    // e.g. player said "跟紧 / 过来 / 集合" (switches formation to "near").
+    Formation* formation = AI_VALUE(Formation*, "formation");
+    if (formation && formation->getName() != "human")
+        return false;
+
+    return true;
+}
 
 bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
 {
@@ -998,7 +1026,21 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
             }
             if (availableQuests.size())
             {
-                uint32 questId = availableQuests[urand(0, availableQuests.size() - 1)];
+                std::vector<uint32> preferredQuests;
+                if (Player* master = botAI->GetMaster())
+                {
+                    if (master != bot && !GET_PLAYERBOT_AI(master))
+                    {
+                        for (uint32 qid : availableQuests)
+                        {
+                            QuestStatus ms = master->GetQuestStatus(qid);
+                            if (ms == QUEST_STATUS_INCOMPLETE || ms == QUEST_STATUS_COMPLETE)
+                                preferredQuests.push_back(qid);
+                        }
+                    }
+                }
+                std::vector<uint32> const& pickPool = !preferredQuests.empty() ? preferredQuests : availableQuests;
+                uint32 questId = pickPool[urand(0, pickPool.size() - 1)];
                 Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
                 if (quest)
                 {
@@ -1109,6 +1151,9 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
         }
         case RPG_TRAVEL_FLIGHT:
         {
+            if (Player* master = botAI->GetMaster())
+                if (master != bot && !GET_PLAYERBOT_AI(master))
+                    return false;
             uint32 flightMasterEntry = 0;
             WorldPosition flightMasterPos;
             std::vector<uint32> path;
@@ -1116,6 +1161,9 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
         }
         case RPG_OUTDOOR_PVP:
         {
+            if (Player* master = botAI->GetMaster())
+                if (master != bot && !GET_PLAYERBOT_AI(master))
+                    return false;
             if (!bot->IsPvP())
                 return false;
             uint32 zoneId = bot->GetZoneId();

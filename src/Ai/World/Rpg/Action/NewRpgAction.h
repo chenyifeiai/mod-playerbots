@@ -28,6 +28,7 @@ public:
     TellRpgStatusAction(PlayerbotAI* botAI) : NewRpgBaseAction(botAI, "rpg status") {}
 
     bool Execute(Event event) override;
+    bool isUseful() override { return true; }
 
 private:
     static constexpr char const* RPG_STATUS_CHANGED_KEY = "rpg_status_changed";

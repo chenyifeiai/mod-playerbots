@@ -561,6 +561,13 @@ public:
             return WorldLocation(master->GetMapId(), x, y, z);
         }
 
+        // If autonomous open-world questing/living ("new rpg") is active, let the teammate do their own
+        // quests, grinding, gathering, and NPC errands freely without being yanked back by follow.
+        // The player can pull them back anytime via "跟紧/过来/集合" (which switches formation to "near"),
+        // and entering any instance automatically returns to compact dungeon formation above.
+        if (botAI->HasStrategy("new rpg", BOT_STATE_NON_COMBAT) && !botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT))
+            return Formation::NullLocation;
+
         uint32 const nowMs = getMSTime();
         EnsurePersonality(nowMs);
 

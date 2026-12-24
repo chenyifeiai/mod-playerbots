@@ -49,8 +49,13 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
 
     botAI->ResetStrategies();
     std::string joinStrat = "+follow,-lfg,-bg";
-    if (sPlayerbotAIConfig.HumanPartyEnable && sPlayerbotAIConfig.HumanPartyAutoPull && !bot->InBattleground())
-        joinStrat += ",+grind";
+    if (sPlayerbotAIConfig.HumanPartyEnable && !bot->InBattleground())
+    {
+        if (sPlayerbotAIConfig.HumanPartyAutoPull)
+            joinStrat += ",+grind";
+        if (sPlayerbotAIConfig.EnableNewRpgStrategy)
+            joinStrat += ",+new rpg";
+    }
     botAI->ChangeStrategy(joinStrat, BOT_STATE_NON_COMBAT);
     botAI->Reset();
 
