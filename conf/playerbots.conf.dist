@@ -1309,24 +1309,21 @@ Playerbots.BotActiveAloneForceWhenIsFriend = 0
 Playerbots.BotActiveAloneForceWhenInGuild = 1
 
 # SmartScale — automatically reduces active bots when the server is struggling.
-# Monitors the server's update time (how long each server tick takes in milliseconds).
-# When the server slows down, fewer bots are kept active to reduce load.
+# Monitors the server's rolling 500-tick average update time (milliseconds), plus an emergency
+# max-spike circuit breaker (SpikeHardCeiling) against genuine stalls/overloads.
 #
-#   Floor (default 50ms)   - Below this, no reduction. Server is running fine.
-#   Ceiling (default 200ms) - At or above this, all non-forced bots are paused.
-#   Between floor and ceiling, activity scales down gradually.
-#     Example: BotActiveAlone=10, floor=50, ceiling=200
-#       Server at 50ms  → ~10% active (no reduction)
-#       Server at 125ms → ~5% active (half reduction)
-#       Server at 200ms → 0% active (only forced bots remain)
+#   Floor (default 65ms)             - Below this average tick time, no reduction.
+#   Ceiling (default 175ms)          - At or above this average tick time, all non-forced bots are paused.
+#   SpikeHardCeiling (default 750ms) - Emergency max-spike gate (>=70% halves mod; >=100% pauses non-forced bots).
 #
 # MinLevel/MaxLevel — only bots within this level range are affected by SmartScale.
 #   Bots outside the range always use the full BotActiveAlone value.
 #   Force rules always win over SmartScale.
 #
 Playerbots.botActiveAloneSmartScale = 1
-Playerbots.botActiveAloneSmartScaleDiffLimitfloor = 50
-Playerbots.botActiveAloneSmartScaleDiffLimitCeiling = 200
+Playerbots.botActiveAloneSmartScaleDiffLimitfloor = 65
+Playerbots.botActiveAloneSmartScaleDiffLimitCeiling = 175
+Playerbots.botActiveAloneSmartScaleSpikeHardCeiling = 750
 Playerbots.botActiveAloneSmartScaleWhenMinLevel = 1
 Playerbots.botActiveAloneSmartScaleWhenMaxLevel = 80
 

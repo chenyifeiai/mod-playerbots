@@ -5045,28 +5045,41 @@ bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
 
 uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
 {
-    // Current max server update time (ms), and the configured floor/ceiling values for bot scaling
-    uint32 maxDiff = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
-    uint32 diffLimitFloor = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitFloor;
-    uint32 diffLimitCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitCeiling;
-
-    if (diffLimitCeiling <= diffLimitFloor)
-    {
-        // Perfrom binary decision if ceiling <= floor: Either all bots are active or none are
-        return (maxDiff > diffLimitCeiling) ? 0 : mod;
-    }
-
-    if (maxDiff > diffLimitCeiling)
+    if (mod == 0)
         return 0;
 
-    if (maxDiff <= diffLimitFloor)
-        return mod;
+    // Guardrail 2 (#1133): emergency max-spike circuit breaker against genuine stalls/overloads
+    uint32 const maxDiff = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
+    uint32 const spikeHardCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleSpikeHardCeiling;
+    if (spikeHardCeiling > 0 && maxDiff >= spikeHardCeiling)
+        return 0;
 
-    // Calculate lag progress from floor to ceiling (0 to 1)
-    double lagProgress = (maxDiff - diffLimitFloor) / (double)(diffLimitCeiling - diffLimitFloor);
+    // Guardrail 1 (#1133): scale smoothly against O(1) rolling 500-tick average update time
+    // so transient single-tick spikes do not freeze all background BG/overworld bots for ~1000 ticks.
+    uint32 const avgDiff = sWorldUpdateTime.GetAverageUpdateTime();
+    uint32 const diffLimitFloor = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitFloor;
+    uint32 const diffLimitCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitCeiling;
 
-    // Apply the percentage of active bots (the complement of lag progress) to the mod value
-    return static_cast<uint32>(mod * (1 - lagProgress));
+    uint32 scaled = mod;
+    if (diffLimitCeiling <= diffLimitFloor)
+    {
+        scaled = (avgDiff > diffLimitCeiling) ? 0 : mod;
+    }
+    else if (avgDiff >= diffLimitCeiling)
+    {
+        return 0;
+    }
+    else if (avgDiff > diffLimitFloor)
+    {
+        double const lagProgress = (avgDiff - diffLimitFloor) / static_cast<double>(diffLimitCeiling - diffLimitFloor);
+        scaled = static_cast<uint32>(mod * (1.0 - lagProgress));
+    }
+
+    // Pre-dampen by half if a recent spike reached >= 70% of the emergency spike hard ceiling
+    if (spikeHardCeiling > 0 && maxDiff * 10 >= spikeHardCeiling * 7)
+        scaled /= 2;
+
+    return scaled;
 }
 
 bool PlayerbotAI::IsOpposing(Player* player) { return IsOpposing(player->getRace(), bot->getRace()); }
