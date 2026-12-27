@@ -5,6 +5,15 @@
  */
 
 #include "BattleGroundJoinAction.h"
+
+#if __has_include("../../../../../mod-playerbots-city-life/src/LifeBotReservation.h")
+#include "../../../../../mod-playerbots-city-life/src/LifeBotReservation.h"
+#define PB_BG_HAS_CITY_LIFE_RESERVATIONS 1
+#elif __has_include("../../../../mod-playerbots-city-life/src/LifeBotReservation.h")
+#include "../../../../mod-playerbots-city-life/src/LifeBotReservation.h"
+#define PB_BG_HAS_CITY_LIFE_RESERVATIONS 1
+#endif
+
 #include "ArenaTeam.h"
 #include "ArenaTeamMgr.h"
 #include "BattlegroundMgr.h"
@@ -354,6 +363,12 @@ bool BGJoinAction::isUseful()
     // do not try if with player master
     if (IsRealPlayer(GET_PLAYERBOT_AI(bot)->GetMaster()))
         return false;
+
+#ifdef PB_BG_HAS_CITY_LIFE_RESERVATIONS
+    // Protect CityLife capital-city residents & PvPLife hotspot bots from being drained into BGs
+    if (PlayerbotsLife::IsReserved(bot->GetGUID().GetCounter()))
+        return false;
+#endif
 
     // do not try if in group, if in group only leader can queue
     if (bot->GetGroup() && !bot->GetGroup()->IsLeader(bot->GetGUID()))

@@ -1248,10 +1248,42 @@ std::vector<uint32> parseBrackets(std::string const& str)
 
     while (std::getline(ss, item, ','))
     {
-        brackets.push_back(static_cast<uint32>(std::stoi(item)));
+        try
+        {
+            if (!item.empty())
+                brackets.push_back(static_cast<uint32>(std::stoul(item)));
+        }
+        catch (std::exception const&)
+        {
+        }
     }
 
     return brackets;
+}
+
+// Parse per-bracket match count map, e.g. "0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:3"
+std::map<uint32, uint32> parseBracketCounts(std::string const& str)
+{
+    std::map<uint32, uint32> out;
+    std::stringstream ss(str);
+    std::string item;
+    while (std::getline(ss, item, ','))
+    {
+        auto const colon = item.find(':');
+        if (colon == std::string::npos)
+            continue;
+        try
+        {
+            uint32 const br = static_cast<uint32>(std::stoul(item.substr(0, colon)));
+            uint32 const cnt = static_cast<uint32>(std::stoul(item.substr(colon + 1)));
+            if (br < MAX_BATTLEGROUND_BRACKETS)
+                out[br] = cnt;
+        }
+        catch (std::exception const&)
+        {
+        }
+    }
+    return out;
 }
 
 void RandomPlayerbotMgr::CheckBgQueue()
@@ -1500,8 +1532,10 @@ void RandomPlayerbotMgr::CheckBgQueue()
         }
     }
 
-    // If enabled, wait for all bots to have logged in before queueing for Arena's / BG's
-    if (sPlayerbotAIConfig.RandomBotAutoJoinBG && playerBots.size() >= GetMaxAllowedBotCount())
+    // Start auto-queuing BGs/Arenas once >= RandomBotAutoJoinBGMinOnlinePct% (default 50%) of random bots are online
+    uint32 const bgMinPct = std::clamp<uint32>(sPlayerbotAIConfig.RandomBotAutoJoinBGMinOnlinePct, 10, 100);
+    if (sPlayerbotAIConfig.RandomBotAutoJoinBG &&
+        playerBots.size() * 100 >= size_t(GetMaxAllowedBotCount()) * size_t(bgMinPct))
     {
         uint32 randomBotAutoJoinArenaBracket = sPlayerbotAIConfig.RandomBotAutoJoinArenaBracket;
         uint32 randomBotAutoJoinBGRatedArena2v2Count = sPlayerbotAIConfig.RandomBotAutoJoinBGRatedArena2v2Count;
@@ -1530,8 +1564,24 @@ void RandomPlayerbotMgr::CheckBgQueue()
                 BattlegroundData[queueType][bracket].activeRatedArenaQueue = 1;
         };
 
-        auto updateBGInstanceCount = [&](uint32 queueType, std::vector<uint32> brackets, uint32 minCount)
+        auto updateBGInstanceCount = [&](uint32 queueType, std::vector<uint32> const& brackets, uint32 minCount,
+                                         std::string const& perBracketSpec)
         {
+            std::map<uint32, uint32> const overrides = parseBracketCounts(perBracketSpec);
+            if (!overrides.empty())
+            {
+                for (auto const& [bracket, targetCnt] : overrides)
+                {
+                    if (targetCnt == 0)
+                        continue;
+                    BattlegroundData[queueType][bracket].bgAutoJoinTarget = targetCnt;
+                    if (BattlegroundData[queueType][bracket].activeBgQueue == 0 &&
+                        BattlegroundData[queueType][bracket].bgInstanceCount < targetCnt &&
+                        BattlegroundData[queueType][bracket].bgInstances.size() < targetCnt)
+                        BattlegroundData[queueType][bracket].activeBgQueue = 1;
+                }
+                return;
+            }
             for (uint32 bracket : brackets)
             {
                 BattlegroundData[queueType][bracket].bgAutoJoinTarget = minCount;
@@ -1550,12 +1600,17 @@ void RandomPlayerbotMgr::CheckBgQueue()
         updateRatedArenaInstanceCount(BATTLEGROUND_QUEUE_5v5, randomBotAutoJoinArenaBracket,
                                       randomBotAutoJoinBGRatedArena5v5Count);
 
-        // Update battleground instance counts
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_IC, icBrackets, randomBotAutoJoinBGICCount);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_EY, eyBrackets, randomBotAutoJoinBGEYCount);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_AV, avBrackets, randomBotAutoJoinBGAVCount);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_AB, abBrackets, randomBotAutoJoinBGABCount);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_WS, wsBrackets, randomBotAutoJoinBGWSCount);
+        // Update battleground instance counts (with optional per-bracket count overrides for Lv80 multi-match + lowbie 1-match)
+        updateBGInstanceCount(BATTLEGROUND_QUEUE_IC, icBrackets, randomBotAutoJoinBGICCount,
+                              sPlayerbotAIConfig.RandomBotAutoJoinICBracketCounts);
+        updateBGInstanceCount(BATTLEGROUND_QUEUE_EY, eyBrackets, randomBotAutoJoinBGEYCount,
+                              sPlayerbotAIConfig.RandomBotAutoJoinEYBracketCounts);
+        updateBGInstanceCount(BATTLEGROUND_QUEUE_AV, avBrackets, randomBotAutoJoinBGAVCount,
+                              sPlayerbotAIConfig.RandomBotAutoJoinAVBracketCounts);
+        updateBGInstanceCount(BATTLEGROUND_QUEUE_AB, abBrackets, randomBotAutoJoinBGABCount,
+                              sPlayerbotAIConfig.RandomBotAutoJoinABBracketCounts);
+        updateBGInstanceCount(BATTLEGROUND_QUEUE_WS, wsBrackets, randomBotAutoJoinBGWSCount,
+                              sPlayerbotAIConfig.RandomBotAutoJoinWSBracketCounts);
     }
 
     LogBattlegroundInfo();

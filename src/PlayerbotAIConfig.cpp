@@ -421,6 +421,19 @@ bool PlayerbotAIConfig::Initialize()
     RandomBotAutoJoinBGEYCount = sConfigMgr->GetOption<int32>("Playerbots.RandomBotAutoJoinBGEYCount", 1);
     RandomBotAutoJoinBGICCount = sConfigMgr->GetOption<int32>("Playerbots.RandomBotAutoJoinBGICCount", 0);
 
+    RandomBotAutoJoinBGMinOnlinePct =
+        std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Playerbots.RandomBotAutoJoinBGMinOnlinePct", 50), 10, 100);
+    RandomBotAutoJoinWSBracketCounts =
+        sConfigMgr->GetOption<std::string>("Playerbots.RandomBotAutoJoinWSBracketCounts", "");
+    RandomBotAutoJoinABBracketCounts =
+        sConfigMgr->GetOption<std::string>("Playerbots.RandomBotAutoJoinABBracketCounts", "");
+    RandomBotAutoJoinAVBracketCounts =
+        sConfigMgr->GetOption<std::string>("Playerbots.RandomBotAutoJoinAVBracketCounts", "");
+    RandomBotAutoJoinEYBracketCounts =
+        sConfigMgr->GetOption<std::string>("Playerbots.RandomBotAutoJoinEYBracketCounts", "");
+    RandomBotAutoJoinICBracketCounts =
+        sConfigMgr->GetOption<std::string>("Playerbots.RandomBotAutoJoinICBracketCounts", "");
+
     RandomBotAutoJoinBGRatedArena2v2Count =
         sConfigMgr->GetOption<int32>("Playerbots.RandomBotAutoJoinBGRatedArena2v2Count", 0);
     RandomBotAutoJoinBGRatedArena3v3Count =

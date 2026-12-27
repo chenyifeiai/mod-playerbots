@@ -5,6 +5,15 @@
  */
 
 #include "LfgActions.h"
+
+#if __has_include("../../../../../mod-playerbots-city-life/src/LifeBotReservation.h")
+#include "../../../../../mod-playerbots-city-life/src/LifeBotReservation.h"
+#define PB_LFG_HAS_CITY_LIFE_RESERVATIONS 1
+#elif __has_include("../../../../mod-playerbots-city-life/src/LifeBotReservation.h")
+#include "../../../../mod-playerbots-city-life/src/LifeBotReservation.h"
+#define PB_LFG_HAS_CITY_LIFE_RESERVATIONS 1
+#endif
+
 #include "AiFactory.h"
 #include "ItemVisitors.h"
 #include "LFGMgr.h"
@@ -392,6 +401,11 @@ bool LfgJoinAction::isUseful()
 
     if (!RandomPlayerbotMgr::instance().IsRandomBot(bot) || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
         return false;
+
+#ifdef PB_LFG_HAS_CITY_LIFE_RESERVATIONS
+    if (PlayerbotsLife::IsReserved(bot->GetGUID().GetCounter()))
+        return false;
+#endif
 
     Map* map = bot->GetMap();
     if (map && map->Instanceable())

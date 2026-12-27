@@ -268,6 +268,13 @@ public:
     uint32 RandomBotAutoJoinBGABCount;
     uint32 RandomBotAutoJoinBGWSCount;
 
+    uint32 RandomBotAutoJoinBGMinOnlinePct;
+    std::string RandomBotAutoJoinICBracketCounts;
+    std::string RandomBotAutoJoinEYBracketCounts;
+    std::string RandomBotAutoJoinAVBracketCounts;
+    std::string RandomBotAutoJoinABBracketCounts;
+    std::string RandomBotAutoJoinWSBracketCounts;
+
     uint32 RandomBotAutoJoinArenaBracket;
 
     uint32 RandomBotAutoJoinBGRatedArena2v2Count;

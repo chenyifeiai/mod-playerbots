@@ -4843,6 +4843,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
     if (bot->InBattlegroundQueue())
         return true;
 
+    // bot is waiting in an LFG queue / rolecheck / proposal — stay active so 4=1 matches & teleports complete promptly
+    if (sPlayerbotAIConfig.RandomBotJoinLfg && sLFGMgr->GetState(bot->GetGUID()) != lfg::LFG_STATE_NONE)
+        return true;
+
     // Keep low-level bots in the 8 racial starter zones continuously active so starting valleys
     // maintain organic questing/combat flow before real players arrive.
     if (bot->GetLevel() <= 5)
