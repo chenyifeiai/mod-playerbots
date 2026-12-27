@@ -13,24 +13,31 @@
 #include "Player.h"
 #include "Playerbots.h"
 #include "ScriptMgr.h"
+#include "ServerScript.h"
 #include "Transaction.h"
 #include "WarbandAutonomousMgr.h"
 #include "WorldPacket.h"
+#include "WorldScript.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include <unordered_map>
 
 namespace
 {
+    constexpr uint64 SECURE_LOGIN_TIMEOUT_SEC = 10;
+
     struct PendingTakeoverState
     {
+        ObjectGuid loginGuid;
         uint32 accountId = 0;
         uint64 startedAt = 0;
         bool commitDone = false;
+        bool timedOut = false;
     };
 
-    // Accessed solely on the world thread (WorldSession::Update -> CanPacketReceive & ProcessQueryCallbacks)
+    // Accessed solely on the world thread (WorldSession::Update -> CanPacketReceive & ProcessQueryCallbacks & WorldScript::OnUpdate)
     std::unordered_map<uint32, PendingTakeoverState> sPendingTakeovers; // guidLow -> state
+    uint32 sPendingTakeoverCheckAccumMs = 0;
 
     Player* FindOnlineAltbotByGuid(ObjectGuid guid)
     {
@@ -182,29 +189,47 @@ public:
         ForceLogoutViaPlayerbotHolder(existingAltbot, false);
 
         // 6. Commit SaveToDB transaction on CharacterDatabase async pool and replay CMSG_PLAYER_LOGIN strictly AFTER commit
-        sPendingTakeovers[guidLow] = PendingTakeoverState{accId, now, false};
+        sPendingTakeovers[guidLow] = PendingTakeoverState{loginGuid, accId, now, false, false};
 
         LOG_INFO("playerbots",
                  "[WarbandAutonomous] SecureLogin barrier engaged for GUID {} (acc {}): awaiting SaveToDB commit before LoginQueryHolder",
                  guidLow, accId);
 
         session->AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(trans))
-            .AfterComplete([accId, loginGuid, guidLow](bool /*success*/)
+            .AfterComplete([accId, loginGuid, guidLow](bool success)
             {
                 auto pIt = sPendingTakeovers.find(guidLow);
-                if (pIt != sPendingTakeovers.end())
-                    pIt->second.commitDone = true;
+                if (pIt == sPendingTakeovers.end() || pIt->second.timedOut)
+                {
+                    LOG_WARN("playerbots",
+                             "[WarbandAutonomous] SecureLogin late SaveToDB callback arrived for GUID {} (acc {}, success={}) after timeout fallback already released login",
+                             guidLow, accId, success);
+                    if (pIt != sPendingTakeovers.end())
+                        sPendingTakeovers.erase(pIt);
+                    return;
+                }
+
+                pIt->second.commitDone = true;
 
                 WorldSession* realSess = sWorldSessionMgr->FindSession(accId);
                 if (!realSess || realSess->PlayerLoading() || realSess->GetPlayer() != nullptr)
                 {
-                    sPendingTakeovers.erase(guidLow);
+                    sPendingTakeovers.erase(pIt);
                     return;
                 }
 
-                LOG_INFO("playerbots",
-                         "[WarbandAutonomous] SecureLogin barrier committed for GUID {} (acc {}): releasing CMSG_PLAYER_LOGIN (0 rollback)",
-                         guidLow, accId);
+                if (success)
+                {
+                    LOG_INFO("playerbots",
+                             "[WarbandAutonomous] SecureLogin barrier committed for GUID {} (acc {}): releasing CMSG_PLAYER_LOGIN (0 rollback)",
+                             guidLow, accId);
+                }
+                else
+                {
+                    LOG_ERROR("playerbots",
+                              "[WarbandAutonomous] SecureLogin SaveToDB transaction FAILED for GUID {} (acc {}): releasing CMSG_PLAYER_LOGIN via fail-open fallback so client does not hang",
+                              guidLow, accId);
+                }
 
                 WorldPacket* replayPkt = new WorldPacket(CMSG_PLAYER_LOGIN, 8);
                 *replayPkt << loginGuid;
@@ -215,7 +240,61 @@ public:
     }
 };
 
+class PlayerbotsSecureLoginWorldScript : public WorldScript
+{
+public:
+    PlayerbotsSecureLoginWorldScript()
+        : WorldScript("PlayerbotsSecureLoginWorldScript", { WORLDHOOK_ON_UPDATE }) {}
+
+    void OnUpdate(uint32 diff) override
+    {
+        if (sPendingTakeovers.empty())
+            return;
+
+        sPendingTakeoverCheckAccumMs += diff;
+        if (sPendingTakeoverCheckAccumMs < 1000)
+            return;
+        sPendingTakeoverCheckAccumMs = 0;
+
+        uint64 const now = static_cast<uint64>(GameTime::GetGameTime().count());
+        for (auto it = sPendingTakeovers.begin(); it != sPendingTakeovers.end(); )
+        {
+            uint32 const guidLow = it->first;
+            PendingTakeoverState& st = it->second;
+
+            WorldSession* realSess = sWorldSessionMgr->FindSession(st.accountId);
+            if (!realSess || realSess->PlayerLoading() || realSess->GetPlayer() != nullptr)
+            {
+                it = sPendingTakeovers.erase(it);
+                continue;
+            }
+
+            if (!st.commitDone && now >= st.startedAt + SECURE_LOGIN_TIMEOUT_SEC)
+            {
+                st.commitDone = true;
+                st.timedOut = true;
+                LOG_ERROR("playerbots",
+                          "[WarbandAutonomous] SecureLogin SaveToDB barrier TIMED OUT after {}s for GUID {} (acc {}): releasing CMSG_PLAYER_LOGIN via timeout fallback so client does not hang",
+                          now - st.startedAt, guidLow, st.accountId);
+
+                WorldPacket* replayPkt = new WorldPacket(CMSG_PLAYER_LOGIN, 8);
+                *replayPkt << st.loginGuid;
+                realSess->QueuePacket(replayPkt);
+            }
+
+            if (st.commitDone && now >= st.startedAt + SECURE_LOGIN_TIMEOUT_SEC * 3)
+            {
+                it = sPendingTakeovers.erase(it);
+                continue;
+            }
+
+            ++it;
+        }
+    }
+};
+
 void AddPlayerbotsSecureLoginScripts()
 {
     new PlayerbotsSecureLoginServerScript();
+    new PlayerbotsSecureLoginWorldScript();
 }

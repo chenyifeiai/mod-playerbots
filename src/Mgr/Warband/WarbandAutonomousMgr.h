@@ -118,6 +118,7 @@ private:
     double m_loadCircuitBreaker = 8.5;
     double m_loadRecover = 6.8;
     uint32 m_maxDiffMs = 180;
+    uint32 m_spikeHardDiffMs = 750;
 
     bool m_circuitOpen = false;
     bool m_forceCircuitTest = false;
@@ -125,6 +126,7 @@ private:
     uint32 m_circuitTripCount = 0;
     uint32 m_totalShedCount = 0;
     double m_lastLoad1m = 0.0;
+    uint32 m_lastMeanDiffMs = 0;
     uint32 m_lastMaxDiffMs = 0;
 
     uint32 m_accumMs = 0;

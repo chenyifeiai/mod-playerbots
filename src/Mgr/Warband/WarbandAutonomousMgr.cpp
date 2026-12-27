@@ -198,6 +198,7 @@ void WarbandAutonomousMgr::ReloadConfig()
     m_loadCircuitBreaker = static_cast<double>(sConfigMgr->GetOption<float>("Playerbots.WarbandAutonomous.LoadCircuitBreaker", 8.5f));
     m_loadRecover        = static_cast<double>(sConfigMgr->GetOption<float>("Playerbots.WarbandAutonomous.LoadRecover", 6.8f));
     m_maxDiffMs          = sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.MaxDiffMs", 180);
+    m_spikeHardDiffMs    = sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.SpikeHardDiffMs", 750);
 }
 
 void WarbandAutonomousMgr::Initialize()
@@ -211,9 +212,9 @@ void WarbandAutonomousMgr::Initialize()
     m_lastFlushAt = now;
 
     LOG_INFO("server.loading",
-             "[WarbandAutonomous] Initialized: enabled={} maxConcurrent={} maxPerAccount={} grace={}s flush={}s loadBreaker={:.2f} maxDiff={}ms records={}",
+             "[WarbandAutonomous] Initialized: enabled={} maxConcurrent={} maxPerAccount={} grace={}s flush={}s loadBreaker={:.2f} maxMeanDiff={}ms spikeHardDiff={}ms records={}",
              m_enabled, m_maxConcurrent, m_maxPerAccount, m_graceSeconds, m_flushSeconds,
-             m_loadCircuitBreaker, m_maxDiffMs, m_records.size());
+             m_loadCircuitBreaker, m_maxDiffMs, m_spikeHardDiffMs, m_records.size());
 }
 
 void WarbandAutonomousMgr::SyncFromDB()
@@ -399,11 +400,16 @@ void WarbandAutonomousMgr::RefreshAccountMaxLevel(uint32 accountId, uint8 candid
 void WarbandAutonomousMgr::EvaluateCircuitBreaker(uint64 now)
 {
     m_lastLoad1m = ReadSystemLoadAvg1m();
+    m_lastMeanDiffMs = sWorldUpdateTime.GetAverageUpdateTime();
     m_lastMaxDiffMs = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
 
+    // Scale circuit breaker by rolling mean diff (consistent with PlayerbotAI::AutoScaleActivity #1133/#1136)
+    // while retaining a separate emergency max-spike hard ceiling so routine 240-300ms single-tick spikes
+    // never lock out autonomous alts when mean diff is healthy (~85-95ms).
     bool const shouldTrip = m_forceCircuitTest ||
                             (m_loadCircuitBreaker > 0.0 && m_lastLoad1m >= m_loadCircuitBreaker) ||
-                            (m_maxDiffMs > 0 && m_lastMaxDiffMs >= m_maxDiffMs);
+                            (m_maxDiffMs > 0 && m_lastMeanDiffMs >= m_maxDiffMs) ||
+                            (m_spikeHardDiffMs > 0 && m_lastMaxDiffMs >= m_spikeHardDiffMs);
 
     if (shouldTrip)
     {
@@ -414,8 +420,9 @@ void WarbandAutonomousMgr::EvaluateCircuitBreaker(uint64 now)
         {
             ++m_circuitTripCount;
             LOG_WARN("playerbots",
-                     "[WarbandAutonomous] Load circuit breaker TRIPPED (#{}, load1m={:.2f}/{:.2f}, maxDiff={}ms/{}ms, forced={})",
-                     m_circuitTripCount, m_lastLoad1m, m_loadCircuitBreaker, m_lastMaxDiffMs, m_maxDiffMs, m_forceCircuitTest);
+                     "[WarbandAutonomous] Load circuit breaker TRIPPED (#{}, load1m={:.2f}/{:.2f}, meanDiff={}ms/{}ms, maxDiff={}ms/{}ms, forced={})",
+                     m_circuitTripCount, m_lastLoad1m, m_loadCircuitBreaker,
+                     m_lastMeanDiffMs, m_maxDiffMs, m_lastMaxDiffMs, m_spikeHardDiffMs, m_forceCircuitTest);
         }
         ShedBotsForCircuitBreaker(8);
         return;
@@ -424,13 +431,14 @@ void WarbandAutonomousMgr::EvaluateCircuitBreaker(uint64 now)
     if (m_circuitOpen)
     {
         bool const loadRecovered = (m_loadRecover <= 0.0) || (m_lastLoad1m <= m_loadRecover);
-        bool const diffRecovered = (m_maxDiffMs == 0) || (m_lastMaxDiffMs <= (m_maxDiffMs * 3 / 4));
-        if (loadRecovered && diffRecovered && (now >= m_circuitLastTripAt + 30))
+        bool const meanRecovered = (m_maxDiffMs == 0) || (m_lastMeanDiffMs <= (m_maxDiffMs * 3 / 4));
+        bool const spikeRecovered = (m_spikeHardDiffMs == 0) || (m_lastMaxDiffMs < m_spikeHardDiffMs);
+        if (loadRecovered && meanRecovered && spikeRecovered && (now >= m_circuitLastTripAt + 30))
         {
             m_circuitOpen = false;
             LOG_INFO("playerbots",
-                     "[WarbandAutonomous] Load circuit breaker RECOVERED (load1m={:.2f}, maxDiff={}ms)",
-                     m_lastLoad1m, m_lastMaxDiffMs);
+                     "[WarbandAutonomous] Load circuit breaker RECOVERED (load1m={:.2f}, meanDiff={}ms, maxDiff={}ms)",
+                     m_lastLoad1m, m_lastMeanDiffMs, m_lastMaxDiffMs);
         }
     }
 }
@@ -1411,7 +1419,8 @@ std::string WarbandAutonomousMgr::FormatStatusReport() const
        << " trips=" << m_circuitTripCount
        << " totalShed=" << m_totalShedCount
        << " load1m=" << m_lastLoad1m << "/" << m_loadCircuitBreaker
-       << " maxDiff=" << m_lastMaxDiffMs << "ms/" << m_maxDiffMs << "ms";
+       << " meanDiff=" << m_lastMeanDiffMs << "ms/" << m_maxDiffMs << "ms"
+       << " maxDiff=" << m_lastMaxDiffMs << "ms/" << m_spikeHardDiffMs << "ms";
     return ss.str();
 }
 
