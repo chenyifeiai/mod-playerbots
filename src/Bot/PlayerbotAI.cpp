@@ -5082,6 +5082,21 @@ uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
     return scaled;
 }
 
+char const* PlayerbotAI::GetSmartScaleSpikeGateState()
+{
+    if (!sPlayerbotAIConfig.BotActiveAloneSmartScale)
+        return "off";
+    uint32 const spikeHardCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleSpikeHardCeiling;
+    if (spikeHardCeiling == 0)
+        return "none";
+    uint32 const maxDiff = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
+    if (maxDiff >= spikeHardCeiling)
+        return "full";
+    if (maxDiff * 10 >= spikeHardCeiling * 7)
+        return "half";
+    return "none";
+}
+
 bool PlayerbotAI::IsOpposing(Player* player) { return IsOpposing(player->getRace(), bot->getRace()); }
 
 bool PlayerbotAI::IsOpposing(uint8 race1, uint8 race2)

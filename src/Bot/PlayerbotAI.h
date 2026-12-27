@@ -577,6 +577,7 @@ public:
     bool AllowActivity(ActivityType activityType = ALL_ACTIVITY, bool checkNow = false);
     bool IsActivityAllowedCached() const { return allowActive[ALL_ACTIVITY]; }
     static uint32 AutoScaleActivity(uint32 mod);
+    static char const* GetSmartScaleSpikeGateState();
 
     // Check if player is safe to use.
     bool IsSafe(Player* player);
