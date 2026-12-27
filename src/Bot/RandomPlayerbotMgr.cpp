@@ -1262,25 +1262,49 @@ std::vector<uint32> parseBrackets(std::string const& str)
 }
 
 // Parse per-bracket match count map, e.g. "0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:3"
-std::map<uint32, uint32> parseBracketCounts(std::string const& str)
+std::map<uint32, uint32> parseBracketCounts(std::string const& str, uint32* outBadTokens = nullptr)
 {
     std::map<uint32, uint32> out;
+    if (outBadTokens)
+        *outBadTokens = 0;
     std::stringstream ss(str);
     std::string item;
     while (std::getline(ss, item, ','))
     {
-        auto const colon = item.find(':');
-        if (colon == std::string::npos)
+        // Trim ASCII whitespace
+        while (!item.empty() && (item.front() == ' ' || item.front() == '\t'))
+            item.erase(item.begin());
+        while (!item.empty() && (item.back() == ' ' || item.back() == '\t'))
+            item.pop_back();
+        if (item.empty())
             continue;
+        auto const colon = item.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size())
+        {
+            if (outBadTokens)
+                ++(*outBadTokens);
+            continue;
+        }
         try
         {
-            uint32 const br = static_cast<uint32>(std::stoul(item.substr(0, colon)));
-            uint32 const cnt = static_cast<uint32>(std::stoul(item.substr(colon + 1)));
-            if (br < MAX_BATTLEGROUND_BRACKETS)
-                out[br] = cnt;
+            size_t pos1 = 0;
+            size_t pos2 = 0;
+            std::string const lhs = item.substr(0, colon);
+            std::string const rhs = item.substr(colon + 1);
+            uint32 const br = static_cast<uint32>(std::stoul(lhs, &pos1));
+            uint32 const cnt = static_cast<uint32>(std::stoul(rhs, &pos2));
+            if (pos1 != lhs.size() || pos2 != rhs.size() || br >= MAX_BATTLEGROUND_BRACKETS)
+            {
+                if (outBadTokens)
+                    ++(*outBadTokens);
+                continue;
+            }
+            out[br] = cnt;
         }
         catch (std::exception const&)
         {
+            if (outBadTokens)
+                ++(*outBadTokens);
         }
     }
     return out;
@@ -1564,10 +1588,35 @@ void RandomPlayerbotMgr::CheckBgQueue()
                 BattlegroundData[queueType][bracket].activeRatedArenaQueue = 1;
         };
 
-        auto updateBGInstanceCount = [&](uint32 queueType, std::vector<uint32> const& brackets, uint32 minCount,
-                                         std::string const& perBracketSpec)
+        static bool s_loggedBgBracketCounts = false;
+        auto updateBGInstanceCount = [&](char const* bgTag, uint32 queueType, std::vector<uint32> const& brackets,
+                                         uint32 minCount, std::string const& perBracketSpec)
         {
-            std::map<uint32, uint32> const overrides = parseBracketCounts(perBracketSpec);
+            uint32 badTokens = 0;
+            std::map<uint32, uint32> const overrides = parseBracketCounts(perBracketSpec, &badTokens);
+            if (!s_loggedBgBracketCounts)
+            {
+                if (!perBracketSpec.empty() && (badTokens > 0 || overrides.empty()))
+                {
+                    LOG_ERROR("playerbots",
+                              "[BGAutoJoin] {} BracketCounts=\"{}\" had {} malformed token(s) (valid={}); {}",
+                              bgTag, perBracketSpec, badTokens, overrides.size(),
+                              overrides.empty() ? "falling back to uniform Brackets + Count" : "using valid entries");
+                }
+                else if (!overrides.empty())
+                {
+                    std::ostringstream oss;
+                    bool first = true;
+                    for (auto const& [br, cnt] : overrides)
+                    {
+                        if (!first) oss << ",";
+                        first = false;
+                        oss << br << ":" << cnt;
+                    }
+                    LOG_INFO("playerbots", "[BGAutoJoin] {} per-bracket counts active: {} (minOnlinePct={}%)",
+                             bgTag, oss.str(), sPlayerbotAIConfig.RandomBotAutoJoinBGMinOnlinePct);
+                }
+            }
             if (!overrides.empty())
             {
                 for (auto const& [bracket, targetCnt] : overrides)
@@ -1601,16 +1650,17 @@ void RandomPlayerbotMgr::CheckBgQueue()
                                       randomBotAutoJoinBGRatedArena5v5Count);
 
         // Update battleground instance counts (with optional per-bracket count overrides for Lv80 multi-match + lowbie 1-match)
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_IC, icBrackets, randomBotAutoJoinBGICCount,
+        updateBGInstanceCount("IC", BATTLEGROUND_QUEUE_IC, icBrackets, randomBotAutoJoinBGICCount,
                               sPlayerbotAIConfig.RandomBotAutoJoinICBracketCounts);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_EY, eyBrackets, randomBotAutoJoinBGEYCount,
+        updateBGInstanceCount("EY", BATTLEGROUND_QUEUE_EY, eyBrackets, randomBotAutoJoinBGEYCount,
                               sPlayerbotAIConfig.RandomBotAutoJoinEYBracketCounts);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_AV, avBrackets, randomBotAutoJoinBGAVCount,
+        updateBGInstanceCount("AV", BATTLEGROUND_QUEUE_AV, avBrackets, randomBotAutoJoinBGAVCount,
                               sPlayerbotAIConfig.RandomBotAutoJoinAVBracketCounts);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_AB, abBrackets, randomBotAutoJoinBGABCount,
+        updateBGInstanceCount("AB", BATTLEGROUND_QUEUE_AB, abBrackets, randomBotAutoJoinBGABCount,
                               sPlayerbotAIConfig.RandomBotAutoJoinABBracketCounts);
-        updateBGInstanceCount(BATTLEGROUND_QUEUE_WS, wsBrackets, randomBotAutoJoinBGWSCount,
+        updateBGInstanceCount("WS", BATTLEGROUND_QUEUE_WS, wsBrackets, randomBotAutoJoinBGWSCount,
                               sPlayerbotAIConfig.RandomBotAutoJoinWSBracketCounts);
+        s_loggedBgBracketCounts = true;
     }
 
     LogBattlegroundInfo();

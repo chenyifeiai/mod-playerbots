@@ -1729,6 +1729,17 @@ Playerbots.RandomBotAutoJoinBGAVCount = 0
 Playerbots.RandomBotAutoJoinBGEYCount = 1
 Playerbots.RandomBotAutoJoinBGICCount = 0
 
+# Minimum online bot percentage (10-100) before autonomous BG/Arena auto-join queues open (default 50):
+Playerbots.RandomBotAutoJoinBGMinOnlinePct = 50
+
+# Optional per-bracket match count overrides ("bracketId:matchCount,...", e.g. "1:1,3:1,5:1,6:1,7:3").
+# Empty string falls back to uniform Brackets + Count above; malformed tokens log an explicit error.
+Playerbots.RandomBotAutoJoinWSBracketCounts = ""
+Playerbots.RandomBotAutoJoinABBracketCounts = ""
+Playerbots.RandomBotAutoJoinAVBracketCounts = ""
+Playerbots.RandomBotAutoJoinEYBracketCounts = ""
+Playerbots.RandomBotAutoJoinICBracketCounts = ""
+
 # Arena bracket (single bracket only):
 # Custom code changes are required for lower-level arena brackets to function properly.
 Playerbots.RandomBotAutoJoinArenaBracket = 14
