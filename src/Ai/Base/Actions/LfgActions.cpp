@@ -254,12 +254,27 @@ bool LfgAcceptAction::Execute(Event event)
     // Try accept if already stored
     if (id)
     {
-        if (bot->IsInCombat() || bot->isDead())
+        if (bot->isDead())
         {
             WorldPacket* packet = new WorldPacket(CMSG_LFG_PROPOSAL_RESULT);
             *packet << id << false;
             bot->GetSession()->QueuePacket(packet);
             return true;
+        }
+        if (bot->IsInCombat())
+        {
+            if (RandomPlayerbotMgr::instance().IsRandomBot(bot) && !botAI->HasGameClientMaster() &&
+                (!bot->GetMap() || !bot->GetMap()->Instanceable()))
+            {
+                bot->CombatStop(true);
+            }
+            else
+            {
+                WorldPacket* packet = new WorldPacket(CMSG_LFG_PROPOSAL_RESULT);
+                *packet << id << false;
+                bot->GetSession()->QueuePacket(packet);
+                return true;
+            }
         }
 
         botAI->GetAiObjectContext()->GetValue<uint32>("lfg proposal")->Set(0);
@@ -289,12 +304,27 @@ bool LfgAcceptAction::Execute(Event event)
 
         if (id)
         {
-            if (bot->IsInCombat() || bot->isDead())
+            if (bot->isDead())
             {
                 WorldPacket* packet = new WorldPacket(CMSG_LFG_PROPOSAL_RESULT);
                 *packet << id << false;
                 bot->GetSession()->QueuePacket(packet);
                 return true;
+            }
+            if (bot->IsInCombat())
+            {
+                if (RandomPlayerbotMgr::instance().IsRandomBot(bot) && !botAI->HasGameClientMaster() &&
+                    (!bot->GetMap() || !bot->GetMap()->Instanceable()))
+                {
+                    bot->CombatStop(true);
+                }
+                else
+                {
+                    WorldPacket* packet = new WorldPacket(CMSG_LFG_PROPOSAL_RESULT);
+                    *packet << id << false;
+                    bot->GetSession()->QueuePacket(packet);
+                    return true;
+                }
             }
 
             botAI->GetAiObjectContext()->GetValue<uint32>("lfg proposal")->Set(0);

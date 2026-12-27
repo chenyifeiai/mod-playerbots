@@ -604,9 +604,15 @@ public:
         GLOBALHOOK_CAN_CREATE_LFG_PROPOSAL
     }) {}
 
-    // Never form a dungeon group made only of bots
+    // Form pure-bot 5-man LFG proposals when Autonomous Living LFG Ecosystem or Canary is enabled
     bool CanCreateLfgProposal(lfg::Lfg5Guids const& guids) override
     {
+        if (sConfigMgr->GetOption<bool>("AiPlayerbot.DungeonLead.AutoEcosystemEnabled", false) ||
+            sConfigMgr->GetOption<bool>("AiPlayerbot.DungeonLead.CanaryEnabled", false))
+        {
+            return true;
+        }
+
         for (ObjectGuid const& guid : guids.guids)
         {
             Player* player = ObjectAccessor::FindPlayer(guid);

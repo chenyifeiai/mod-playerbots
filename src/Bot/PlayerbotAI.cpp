@@ -4843,9 +4843,13 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
     if (bot->InBattlegroundQueue())
         return true;
 
-    // bot is waiting in an LFG queue / rolecheck / proposal — stay active so 4=1 matches & teleports complete promptly
-    if (sPlayerbotAIConfig.RandomBotJoinLfg && sLFGMgr->GetState(bot->GetGUID()) != lfg::LFG_STATE_NONE)
-        return true;
+    // bot is in LFG RoleCheck or Proposal — stay active so 4=1 matches & teleports complete immediately
+    // (passive LFG_STATE_QUEUED solo bots do not need 100% forced overworld AI ticking)
+    {
+        lfg::LfgState const lfgSt = sLFGMgr->GetState(bot->GetGUID());
+        if (lfgSt == lfg::LFG_STATE_ROLECHECK || lfgSt == lfg::LFG_STATE_PROPOSAL)
+            return true;
+    }
 
     // Keep low-level bots in the 8 racial starter zones continuously active so starting valleys
     // maintain organic questing/combat flow before real players arrive.
@@ -4948,15 +4952,19 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
         }
     }
 
-    // bot is in LFG queue — stay active
+    // bot is in LFG RoleCheck or Proposal (not passive solo QUEUED, which saves ~140 bots of idle CPU)
     bool isLFG = false;
     if (group)
     {
-        if (sLFGMgr->GetState(group->GetGUID()) != lfg::LFG_STATE_NONE)
+        lfg::LfgState const gst = sLFGMgr->GetState(group->GetGUID());
+        if (gst == lfg::LFG_STATE_ROLECHECK || gst == lfg::LFG_STATE_PROPOSAL)
             isLFG = true;
     }
-    if (sLFGMgr->GetState(bot->GetGUID()) != lfg::LFG_STATE_NONE)
-        isLFG = true;
+    {
+        lfg::LfgState const bst = sLFGMgr->GetState(bot->GetGUID());
+        if (bst == lfg::LFG_STATE_ROLECHECK || bst == lfg::LFG_STATE_PROPOSAL)
+            isLFG = true;
+    }
 
     if (isLFG)
         return true;
