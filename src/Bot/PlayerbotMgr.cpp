@@ -28,6 +28,7 @@
 #include "PlayerbotTextMgr.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "RBAC.h"
 #include "RandomPlayerbotMgr.h"
 #include "SharedDefines.h"
 #include "WarbandAutonomousMgr.h"
@@ -1672,11 +1673,10 @@ void PlayerbotMgr::HandleMasterIncomingPacket(WorldPacket const& packet)
                 }
 
                 // Defer 20s open-world camp-out bot detach until OnPlayerBeforeLogout so CMSG_LOGOUT_CANCEL stays seamless
-                bool const instantLogout = master->HasPlayerFlag(PLAYER_FLAGS_RESTING) ||
-                                           master->HasUnitState(UNIT_STATE_IN_FLIGHT) ||
-                                           (master->GetSession() &&
-                                            master->GetSession()->GetSecurity() >=
-                                                static_cast<AccountTypes>(sWorld->getIntConfig(CONFIG_INSTANT_LOGOUT)));
+                bool const instantLogout =
+                    (master->GetSession() && master->GetSession()->HasPermission(rbac::RBAC_PERM_INSTANT_LOGOUT)) ||
+                    (master->HasPlayerFlag(PLAYER_FLAGS_RESTING) && !master->IsInCombat()) ||
+                    master->IsInFlight();
                 if (!instantLogout)
                     break;
             }
