@@ -30,6 +30,7 @@
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "SharedDefines.h"
+#include "WarbandAutonomousMgr.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include <algorithm>
@@ -188,6 +189,12 @@ void PlayerbotHolder::AddPlayerBot(ObjectGuid playerGuid, uint32 masterAccountId
                     }
                 }
 
+                if (sWarbandAutonomousMgr.IsPendingOrManaged(holder.GetGuid()))
+                {
+                    sWarbandAutonomousMgr.HandlePlayerBotLoginCallback(holder, botSession);
+                    return;
+                }
+
                 RandomPlayerbotMgr::instance().HandlePlayerBotLoginCallback(holder, botSession);
             });
 }
@@ -276,7 +283,8 @@ void PlayerbotHolder::HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder con
                   masterAccountId);
     }
 
-    sRandomPlayerbotMgr.OnPlayerLogin(bot);
+    if (!sWarbandAutonomousMgr.IsPendingOrManaged(bot->GetGUID()))
+        sRandomPlayerbotMgr.OnPlayerLogin(bot);
     auto op = std::make_unique<OnBotLoginOperation>(bot->GetGUID(), masterAccountId);
     PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(op));
 
@@ -335,6 +343,9 @@ void PlayerbotHolder::LogoutAllBots()
     }
     */
 
+    PlayerbotMgr* selfMasterMgr = dynamic_cast<PlayerbotMgr*>(this);
+    Player* masterOwner = selfMasterMgr ? selfMasterMgr->GetMaster() : nullptr;
+
     PlayerBotMap bots = playerBots;
     for (auto& itr : bots)
     {
@@ -344,6 +355,9 @@ void PlayerbotHolder::LogoutAllBots()
 
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
         if (!botAI || IsSelfBot(bot))
+            continue;
+
+        if (selfMasterMgr && sWarbandAutonomousMgr.TryAdoptFromMaster(masterOwner, bot))
             continue;
 
         LogoutPlayerBot(bot->GetGUID());
@@ -391,7 +405,7 @@ void PlayerbotMgr::CancelLogout()
     }
 }
 
-void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid)
+void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid, bool saveToDB)
 {
     if (Player* bot = GetPlayerBot(guid))
     {
@@ -403,13 +417,14 @@ void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid)
         auto cleanupOp = std::make_unique<BotLogoutGroupCleanupOperation>(guid);
         PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(cleanupOp));
 
-        LOG_DEBUG("playerbots", "Bot {} logging out", bot->GetName().c_str());
+        LOG_DEBUG("playerbots", "Bot {} logging out (save={})", bot->GetName().c_str(), saveToDB);
 
         // Remove taxi cheat flag on alts.
         if (!sRandomPlayerbotMgr.IsRandomBot(bot) && bot->isTaxiCheater())
             bot->SetTaxiCheater(false);
 
-        bot->SaveToDB(false, false);
+        if (saveToDB)
+            bot->SaveToDB(false, false);
 
         WorldSession* botWorldSessionPtr = bot->GetSession();
         [[maybe_unused]] WorldSession* masterWorldSessionPtr = nullptr;     // Remove [[maybe_unused]] tag if timed logout implemented.
@@ -421,38 +436,36 @@ void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid)
         if (master)
             masterWorldSessionPtr = master->GetSession();
 
-        // TODO: Review whether or not to implement timed logout.
-        // Unused block. Useful only for timed logout.
-/*
-        // check for instant logout
-        bool logout = botWorldSessionPtr->ShouldLogOut(time(nullptr));
-
-        if (masterWorldSessionPtr && masterWorldSessionPtr->ShouldLogOut(time(nullptr)))
-            logout = true;
-
-        if (masterWorldSessionPtr && !masterWorldSessionPtr->GetPlayer())
-            logout = true;
-
-        if (bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING) || bot->HasUnitState(UNIT_STATE_IN_FLIGHT) ||
-            botWorldSessionPtr->GetSecurity() >= (AccountTypes)sWorld->getIntConfig(CONFIG_INSTANT_LOGOUT))
-            logout = true;
-
-        if (master &&
-            (master->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING) || master->HasUnitState(UNIT_STATE_IN_FLIGHT) ||
-             (masterWorldSessionPtr &&
-              masterWorldSessionPtr->GetSecurity() >= (AccountTypes)sWorld->getIntConfig(CONFIG_INSTANT_LOGOUT))))
-            logout = true;
-*/
-        // Instant logout (the only option right now)
+        // Instant logout
         {
-            std::string message = PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                "goodbye", "Goodbye!", {});
-            botAI->TellMaster(message);
+            if (saveToDB)
+            {
+                std::string message = PlayerbotTextMgr::instance().GetBotTextOrDefault(
+                    "goodbye", "Goodbye!", {});
+                botAI->TellMaster(message);
+            }
             RemoveFromPlayerbotsMap(guid);              // deletes bot player ptr inside this WorldSession PlayerBotMap
-            botWorldSessionPtr->LogoutPlayer(true);     // this will delete the bot Player object and PlayerbotAI object
+            botWorldSessionPtr->LogoutPlayer(saveToDB); // this will delete the bot Player object and PlayerbotAI object
             delete botWorldSessionPtr;                  // finally delete the bot's WorldSession
         }
     }
+}
+
+void PlayerbotHolder::AdoptPlayerBot(Player* bot)
+{
+    if (!bot)
+        return;
+    playerBots[bot->GetGUID()] = bot;
+}
+
+Player* PlayerbotHolder::DetachPlayerBot(ObjectGuid guid)
+{
+    auto it = playerBots.find(guid);
+    if (it == playerBots.end())
+        return nullptr;
+    Player* bot = it->second;
+    playerBots.erase(it);
+    return bot;
 }
 
 void PlayerbotHolder::DisablePlayerBot(ObjectGuid guid)
@@ -571,7 +584,8 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
     {
         botAI->ResetStrategies(!sRandomPlayerbotMgr.IsRandomBot(bot));
     }
-    PlayerbotRepository::instance().Load(botAI);
+    if (!sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        PlayerbotRepository::instance().Load(botAI);
 
     // The loaded strategies were saved at the bot's last strategy change and can include another
     // instance's strategy, so apply the current map's again.
@@ -1656,6 +1670,15 @@ void PlayerbotMgr::HandleMasterIncomingPacket(WorldPacket const& packet)
                 {
                     break;
                 }
+
+                // Defer 20s open-world camp-out bot detach until OnPlayerBeforeLogout so CMSG_LOGOUT_CANCEL stays seamless
+                bool const instantLogout = master->HasPlayerFlag(PLAYER_FLAGS_RESTING) ||
+                                           master->HasUnitState(UNIT_STATE_IN_FLIGHT) ||
+                                           (master->GetSession() &&
+                                            master->GetSession()->GetSecurity() >=
+                                                static_cast<AccountTypes>(sWorld->getIntConfig(CONFIG_INSTANT_LOGOUT)));
+                if (!instantLogout)
+                    break;
             }
 
             LogoutAllBots();

@@ -2803,3 +2803,13 @@ Playerbots.HumanParty.AutoPull = 1
 Playerbots.HumanParty.AutoPullRadius = 35.0
 Playerbots.HumanParty.QuestCatchupXP = 1
 Playerbots.HumanParty.QuestCatchupRate = 0.85
+
+# Autonomous real-world living warband alts (shared 100-bot pool cap with load circuit breaker & zero-rollback takeover)
+Playerbots.WarbandAutonomous.Enable = 1
+Playerbots.WarbandAutonomous.MaxConcurrent = 100
+Playerbots.WarbandAutonomous.MaxPerAccount = 4
+Playerbots.WarbandAutonomous.GraceSeconds = 120
+Playerbots.WarbandAutonomous.FlushSeconds = 60
+Playerbots.WarbandAutonomous.LoadCircuitBreaker = 8.5
+Playerbots.WarbandAutonomous.LoadRecover = 6.8
+Playerbots.WarbandAutonomous.MaxDiffMs = 180

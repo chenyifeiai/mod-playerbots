@@ -22,6 +22,7 @@
 #include "RandomPlayerbotFactory.h"
 #include "RandomPlayerbotMgr.h"
 #include "UseMeetingStoneAction.h"
+#include "WarbandAutonomousMgr.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 
@@ -505,6 +506,10 @@ public:
             Player* masterPlayer = masterSession ? masterSession->GetPlayer() : nullptr;
             if (masterPlayer)
                 holder = PlayerbotsMgr::instance().GetPlayerbotMgr(masterPlayer);
+        }
+        else if (sWarbandAutonomousMgr.IsPendingOrManaged(m_botGuid))
+        {
+            holder = &sWarbandAutonomousMgr;
         }
 
         if (!holder)

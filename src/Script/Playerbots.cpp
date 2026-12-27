@@ -31,6 +31,7 @@
 #include "ScriptMgr.h"
 #include "ServerScript.h"
 #include "SessionScript.h"
+#include "WarbandAutonomousMgr.h"
 #include "World.h"
 #include "WorldScript.h"
 #include "cmath"
@@ -145,7 +146,8 @@ public:
         PLAYERHOOK_ON_GIVE_EXP,
         PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST,
         PLAYERHOOK_ON_BEFORE_TELEPORT,
-        PLAYERHOOK_ON_MAP_CHANGED
+        PLAYERHOOK_ON_MAP_CHANGED,
+        PLAYERHOOK_CAN_GROUP_INVITE
     }) {}
 
     void OnPlayerLogin(Player* player) override
@@ -154,6 +156,7 @@ public:
         {
             PlayerbotsMgr::instance().AddPlayerbotData(player, false);
             sRandomPlayerbotMgr.OnPlayerLogin(player);
+            sWarbandAutonomousMgr.OnHumanPlayerLogin(player);
 
             // Before modifying the following messages, please make sure it does not violate the GNU GPLv2
             // license especially if you are distributing a repack or hosting a public server
@@ -178,6 +181,9 @@ public:
 
     void OnPlayerBeforeLogout(Player* player) override
     {
+        if (player && player->GetSession() && !player->GetSession()->IsHeadless())
+            sWarbandAutonomousMgr.OnHumanPlayerLogout(player);
+
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {
             PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
@@ -381,10 +387,64 @@ public:
         return true;
     }
 
+    bool OnPlayerCanGroupInvite(Player* player, std::string& membername) override
+    {
+        if (!player || !player->GetSession())
+            return true;
+
+        Player* invited = ObjectAccessor::FindPlayerByName(membername, false);
+        if (!invited || invited == player || !invited->GetSession())
+            return true;
+
+        PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(invited);
+        if (!botAI || IsSelfBot(invited))
+            return true;
+
+        bool const isSameAccountHuman =
+            !player->GetSession()->IsHeadless() &&
+            player->GetSession()->GetAccountId() == invited->GetSession()->GetAccountId();
+
+        if (isSameAccountHuman)
+        {
+            if (Group* curGrp = invited->GetGroup(); curGrp && curGrp != player->GetGroup())
+            {
+                botAI->SayToParty("家里同伴喊我过去汇合啦，先走一步，多谢照顾！");
+                invited->RemoveFromGroup();
+            }
+            if (invited->GetGroupInvite() && invited->GetGroupInvite() != player->GetGroup())
+            {
+                invited->UninviteFromGroup();
+            }
+            return true;
+        }
+
+        if (sWarbandAutonomousMgr.IsAutonomousAlt(invited) &&
+            !player->CanBeGameMaster() &&
+            !sWarbandAutonomousMgr.CanAcceptGroupInviteFrom(invited, player))
+        {
+            if (!player->GetSession()->IsHeadless() && invited->IsInWorld() && player->IsInWorld())
+            {
+                invited->Whisper("我现在正自己历练，不进副本/战场也不跨图组队啦，祝你顺利！", LANG_UNIVERSAL, player);
+            }
+            return false;
+        }
+
+        return true;
+    }
+
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* /*victim*/, uint8 /*xpSource*/) override
     {
+        if (!player)
+            return;
+
+        if (sWarbandAutonomousMgr.ShouldClampAutonomousXP(player))
+        {
+            amount = 0;
+            return;
+        }
+
         // early return
-        if (sPlayerbotAIConfig.RandomBotXPRate == 1.0 || !player)
+        if (sPlayerbotAIConfig.RandomBotXPRate == 1.0)
             return;
 
         // no XP multiplier, when player is no bot.
@@ -601,6 +661,8 @@ public:
         LOG_INFO("server.loading", "Loading gather node index...");
         GatherNodeMgr::instance().Load();
 
+        sWarbandAutonomousMgr.Initialize();
+
         LOG_INFO("server.loading", "Playerbots World Thread Processor initialized");
     }
 
@@ -608,14 +670,17 @@ public:
     {
         PlayerbotHolder::UpdatePendingLogins();  // Headless sessions whose login holder is in flight
         sRandomPlayerbotMgr.UpdateSessions();  // Per-bot packet queues, world thread only
+        sWarbandAutonomousMgr.UpdateSessions();  // Autonomous warband alt packet queues & teleport acks
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
+        sWarbandAutonomousMgr.UpdateAI(diff);  // Autonomous warband lifecycle & load circuit breaker
     }
 
     // Runs before the sessions are kicked on server shutdown
     void OnShutdown() override
     {
         LOG_INFO("playerbots", "Logging out all bots...");
+        sWarbandAutonomousMgr.LogoutAllBots();
         sRandomPlayerbotMgr.LogoutAllBots();
         PlayerbotHolder::ClearPendingLogins();
     }

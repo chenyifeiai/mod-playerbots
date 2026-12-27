@@ -4,15 +4,35 @@
  * or (at your option) any later version.
  */
 
+#include "DatabaseEnv.h"
+#include "GameTime.h"
+#include "Log.h"
 #include "ObjectAccessor.h"
 #include "Opcodes.h"
+#include "Pet.h"
 #include "Player.h"
 #include "Playerbots.h"
 #include "ScriptMgr.h"
+#include "Transaction.h"
+#include "WarbandAutonomousMgr.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
+#include "WorldSessionMgr.h"
+#include <unordered_map>
 
 namespace
 {
-    static Player* FindOnlineAltbotByGuid(ObjectGuid guid)
+    struct PendingTakeoverState
+    {
+        uint32 accountId = 0;
+        uint64 startedAt = 0;
+        bool commitDone = false;
+    };
+
+    // Accessed solely on the world thread (WorldSession::Update -> CanPacketReceive & ProcessQueryCallbacks)
+    std::unordered_map<uint32, PendingTakeoverState> sPendingTakeovers; // guidLow -> state
+
+    Player* FindOnlineAltbotByGuid(ObjectGuid guid)
     {
         if (!guid)
             return nullptr;
@@ -28,26 +48,49 @@ namespace
         return p;
     }
 
-    static void ForceLogoutViaPlayerbotHolder(Player* target)
+    void ForceLogoutViaPlayerbotHolder(Player* target, bool saveToDB)
     {
         if (!target)
             return;
 
+        ObjectGuid const guid = target->GetGUID();
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(target);
-
         if (!botAI)
             return;
+
+        if (sWarbandAutonomousMgr.GetPlayerBot(guid))
+        {
+            sWarbandAutonomousMgr.LogoutPlayerBot(guid, saveToDB);
+            return;
+        }
 
         if (Player* master = botAI->GetMaster())
         {
             if (PlayerbotMgr* mgr = GET_PLAYERBOT_MGR(master))
             {
-                mgr->LogoutPlayerBot(target->GetGUID());
-                return;
+                if (mgr->GetPlayerBot(guid))
+                {
+                    mgr->LogoutPlayerBot(guid, saveToDB);
+                    return;
+                }
             }
         }
 
-        sRandomPlayerbotMgr.LogoutPlayerBot(target->GetGUID());
+        if (sRandomPlayerbotMgr.GetPlayerBot(guid))
+        {
+            sRandomPlayerbotMgr.LogoutPlayerBot(guid, saveToDB);
+            return;
+        }
+
+        // Fallback safety if detached from all holders
+        if (WorldSession* botSession = target->GetSession())
+        {
+            if (botSession->IsHeadless() && !botSession->IsLoggingOut())
+            {
+                botSession->LogoutPlayer(saveToDB);
+                delete botSession;
+            }
+        }
     }
 }
 
@@ -57,23 +100,118 @@ public:
     PlayerbotsSecureLoginServerScript()
         : ServerScript("PlayerbotsSecureLoginServerScript", { SERVERHOOK_CAN_PACKET_RECEIVE }) {}
 
-    bool CanPacketReceive(WorldSession* /*session*/, WorldPacket const& packet) override
+    bool CanPacketReceive(WorldSession* session, WorldPacket const& packet) override
     {
-        if (packet.GetOpcode() != CMSG_PLAYER_LOGIN)
+        if (!session || session->IsHeadless())
+            return true;
+
+        uint16 const opcode = packet.GetOpcode();
+        if (opcode == CMSG_CHAR_ENUM)
+        {
+            sWarbandAutonomousMgr.FlushAccountBotsToDB(session->GetAccountId());
+            return true;
+        }
+
+        if (opcode != CMSG_PLAYER_LOGIN)
             return true;
 
         WorldPacket pkt(packet);
         ObjectGuid loginGuid;
         pkt >> loginGuid;
 
-        if (!loginGuid)
+        if (!loginGuid || !loginGuid.IsPlayer())
             return true;
 
-        Player* existingAltbot = FindOnlineAltbotByGuid(loginGuid);
-        if (existingAltbot)
-            ForceLogoutViaPlayerbotHolder(existingAltbot);
+        uint32 const guidLow = loginGuid.GetCounter();
+        uint32 const accId   = session->GetAccountId();
+        uint64 const now     = static_cast<uint64>(GameTime::GetGameTime().count());
 
-        return true;
+        // Check if this CMSG_PLAYER_LOGIN is the post-commit replay or a duplicate while DB commit is in flight
+        if (auto it = sPendingTakeovers.find(guidLow); it != sPendingTakeovers.end())
+        {
+            if (it->second.commitDone && it->second.accountId == accId)
+            {
+                sPendingTakeovers.erase(it);
+                return true; // Async SaveToDB transaction has committed in MySQL; release to LoginQueryHolder!
+            }
+
+            if (now < it->second.startedAt + 15)
+            {
+                return false; // Hold duplicate packet while SaveToDB transaction is committing
+            }
+
+            sPendingTakeovers.erase(it);
+        }
+
+        Player* existingAltbot = FindOnlineAltbotByGuid(loginGuid);
+        if (!existingAltbot)
+            return true;
+
+        // Verify ownership before tearing down any online bot session
+        if (!existingAltbot->GetSession() || existingAltbot->GetSession()->GetAccountId() != accId)
+            return true;
+
+        // 1. Stamp takeover hold so WarbandAutonomousMgr will not respawn during grace window
+        sWarbandAutonomousMgr.NotifyHumanTakeover(loginGuid);
+
+        // 2. Settle any pending far teleport while still in world so coordinates save accurately
+        WorldSession* botSession = existingAltbot->GetSession();
+        uint8 guard = 10;
+        while (existingAltbot->IsBeingTeleportedFar() && guard-- > 0)
+            botSession->HandleMoveWorldportAck();
+
+        // 3. Persist active pet & clear vendor buyback slots while character is still attached to map
+        //    NOTE: Deliberately preserve real HP, mana, combat position, and surrounding mob threat (zero fake shield/aggro wipe!)
+        existingAltbot->RemovePet(nullptr, PET_SAVE_AS_CURRENT);
+        for (int j = BUYBACK_SLOT_START; j < BUYBACK_SLOT_END; ++j)
+        {
+            uint32 const eslot = j - BUYBACK_SLOT_START;
+            existingAltbot->SetGuidValue(PLAYER_FIELD_VENDORBUYBACK_SLOT_1 + (eslot * 2), ObjectGuid::Empty);
+            existingAltbot->SetUInt32Value(PLAYER_FIELD_BUYBACK_PRICE_1 + eslot, 0);
+            existingAltbot->SetUInt32Value(PLAYER_FIELD_BUYBACK_TIMESTAMP_1 + eslot, 0);
+        }
+
+        if (!sRandomPlayerbotMgr.IsRandomBot(existingAltbot) && existingAltbot->isTaxiCheater())
+            existingAltbot->SetTaxiCheater(false);
+
+        // 4. Serialize full character state into an explicit transaction BEFORE tearing down the headless session
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        existingAltbot->SaveToDB(trans, false, true);
+
+        // 5. Tear down headless bot session WITHOUT queuing a second competing save
+        ForceLogoutViaPlayerbotHolder(existingAltbot, false);
+
+        // 6. Commit SaveToDB transaction on CharacterDatabase async pool and replay CMSG_PLAYER_LOGIN strictly AFTER commit
+        sPendingTakeovers[guidLow] = PendingTakeoverState{accId, now, false};
+
+        LOG_INFO("playerbots",
+                 "[WarbandAutonomous] SecureLogin barrier engaged for GUID {} (acc {}): awaiting SaveToDB commit before LoginQueryHolder",
+                 guidLow, accId);
+
+        session->AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(trans))
+            .AfterComplete([accId, loginGuid, guidLow](bool /*success*/)
+            {
+                auto pIt = sPendingTakeovers.find(guidLow);
+                if (pIt != sPendingTakeovers.end())
+                    pIt->second.commitDone = true;
+
+                WorldSession* realSess = sWorldSessionMgr->FindSession(accId);
+                if (!realSess || realSess->PlayerLoading() || realSess->GetPlayer() != nullptr)
+                {
+                    sPendingTakeovers.erase(guidLow);
+                    return;
+                }
+
+                LOG_INFO("playerbots",
+                         "[WarbandAutonomous] SecureLogin barrier committed for GUID {} (acc {}): releasing CMSG_PLAYER_LOGIN (0 rollback)",
+                         guidLow, accId);
+
+                WorldPacket* replayPkt = new WorldPacket(CMSG_PLAYER_LOGIN, 8);
+                *replayPkt << loginGuid;
+                realSess->QueuePacket(replayPkt);
+            });
+
+        return false;
     }
 };
 

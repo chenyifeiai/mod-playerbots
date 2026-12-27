@@ -8,6 +8,7 @@
 #include "LFGMgr.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "WarbandAutonomousMgr.h"
 
 PlayerbotSecurity::PlayerbotSecurity(Player* const bot) : bot(bot)
 {
@@ -162,14 +163,32 @@ PlayerbotSecurityLevel PlayerbotSecurity::LevelFor(Player* from, DenyReason* rea
         return PLAYERBOT_SECURITY_INVITE;
     }
 
-    // Non-random bots: only their master has full access
+    // Non-random bots: any real human character on the same account has full warband access
+    if (!from->GetSession()->IsHeadless() && account != 0 && from->GetSession()->GetAccountId() == account)
+        return PLAYERBOT_SECURITY_ALLOW_ALL;
+
     if (botAI->GetMaster() == from)
         return PLAYERBOT_SECURITY_ALLOW_ALL;
+
+    // Autonomous warband alts only accept temporary same-zone open-world quest invites from outsiders (never dungeons/raids/LFG/BG)
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+    {
+        if (sWarbandAutonomousMgr.CanAcceptGroupInviteFrom(bot, from))
+        {
+            if (reason)
+                *reason = PLAYERBOT_DENY_INVITE;
+            return PLAYERBOT_SECURITY_INVITE;
+        }
+
+        if (reason)
+            *reason = PLAYERBOT_DENY_NOT_YOURS;
+        return PLAYERBOT_SECURITY_TALK;
+    }
 
     if (reason)
         *reason = PLAYERBOT_DENY_NOT_YOURS;
 
-    return PLAYERBOT_SECURITY_INVITE;
+    return PLAYERBOT_SECURITY_TALK;
 }
 
 bool PlayerbotSecurity::CheckLevelFor(PlayerbotSecurityLevel level, bool silent, Player* from, bool ignoreGroup)

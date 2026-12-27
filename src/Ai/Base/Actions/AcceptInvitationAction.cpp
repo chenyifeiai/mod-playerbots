@@ -11,6 +11,7 @@
 #include "PlayerbotSecurity.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
+#include "WarbandAutonomousMgr.h"
 #include "WorldPacket.h"
 
 bool AcceptInvitationAction::Execute(Event /*event*/)
@@ -22,7 +23,9 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
     if (!inviter)
         return false;
 
-    if (!botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter))
+    if (!botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter) ||
+        (!sRandomPlayerbotMgr.IsRandomBot(bot) && !inviter->CanBeGameMaster() &&
+         !sWarbandAutonomousMgr.CanAcceptGroupInviteFrom(bot, inviter)))
     {
         WorldPacket data(SMSG_GROUP_DECLINE, 10);
         data << bot->GetName();
@@ -42,10 +45,19 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
     if (!bot->GetGroup() || !bot->GetGroup()->IsMember(inviter->GetGUID()))
         return false;
 
-    if (sRandomPlayerbotMgr.IsRandomBot(bot))
+    bool const isSameAccountHuman =
+        bot->GetSession() && inviter->GetSession() && !inviter->GetSession()->IsHeadless() &&
+        bot->GetSession()->GetAccountId() == inviter->GetSession()->GetAccountId();
+
+    if (isSameAccountHuman)
+    {
+        if (!sWarbandAutonomousMgr.HandOffToMaster(bot, inviter))
+            botAI->SetMaster(inviter);
+    }
+    else if (sRandomPlayerbotMgr.IsRandomBot(bot) || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+    {
         botAI->SetMaster(inviter);
-    // else
-    // PlayerbotRepository::instance().Save(botAI);
+    }
 
     botAI->ResetStrategies();
     std::string joinStrat = "+follow,-lfg,-bg";
@@ -62,7 +74,9 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
     if (!sPlayerbotAIConfig.SuppressInternalBotWhispers)
         botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault("hello", "Hello", {}));
 
-    if (sPlayerbotAIConfig.SummonWhenGroup && bot->GetDistance(inviter) > sPlayerbotAIConfig.SightDistance)
+    // Never instant-teleport warband alts out of thin air; they use real Hearthstone / Flight Paths / Mounts
+    if (!isSameAccountHuman && sPlayerbotAIConfig.SummonWhenGroup &&
+        bot->GetDistance(inviter) > sPlayerbotAIConfig.SightDistance)
     {
         Teleport(inviter, bot, true);
     }

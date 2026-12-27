@@ -56,6 +56,7 @@
 #include "Unit.h"
 #include "UpdateTime.h"
 #include "Vehicle.h"
+#include "WarbandAutonomousMgr.h"
 #include "WsgRouteState.h"
 #include <algorithm>
 #include <cfloat>
@@ -4978,6 +4979,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
                 return true;
         }
     }
+
+    // Autonomous warband alts stay active in the open world even far from humans (unless circuit breaker trips)
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.IsCircuitBreakerOpen())
+        return true;
 
     // pathfinding only runs for bots forced active by the rules above —
     // skip it for bots that would only be active via random rotation

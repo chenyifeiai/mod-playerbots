@@ -11,6 +11,7 @@
 #include "Opcodes.h"
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
+#include "WarbandAutonomousMgr.h"
 #include "World.h"
 #include "WorldPacket.h"
 
@@ -107,6 +108,9 @@ uint32 LfgJoinAction::GetRoles()
 
 bool LfgJoinAction::JoinLFG()
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return false;
+
     // check if already in lfg
     LfgState state = sLFGMgr->GetState(bot->GetGUID());
     if (state != LFG_STATE_NONE)
@@ -199,6 +203,13 @@ bool LfgJoinAction::JoinLFG()
 
 bool LfgRoleCheckAction::Execute(Event /*event*/)
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot))
+    {
+        sWarbandAutonomousMgr.EnforceStrangerGroupGuardrails(
+            bot, "我只在这片区域做会儿任务，就不排地下城副本啦，先退队祝你们顺利！");
+        return false;
+    }
+
     if (bot->GetGroup())
     {
         uint32 newRoles = GetRoles();
@@ -222,6 +233,13 @@ bool LfgRoleCheckAction::Execute(Event /*event*/)
 
 bool LfgAcceptAction::Execute(Event event)
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot))
+    {
+        sWarbandAutonomousMgr.EnforceStrangerGroupGuardrails(
+            bot, "我只在这片区域做会儿任务，就不进地下城副本啦，先退队祝你们顺利！");
+        return false;
+    }
+
     uint32 id = AI_VALUE(uint32, "lfg proposal");
 
     // Try accept if already stored
@@ -372,7 +390,7 @@ bool LfgJoinAction::isUseful()
     if (bot->isDead())
         return false;
 
-    if (!RandomPlayerbotMgr::instance().IsRandomBot(bot))
+    if (!RandomPlayerbotMgr::instance().IsRandomBot(bot) || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
         return false;
 
     Map* map = bot->GetMap();

@@ -17,6 +17,7 @@
 #include "Playerbots.h"
 #include "PositionValue.h"
 #include "RandomPlayerbotFactory.h"
+#include "WarbandAutonomousMgr.h"
 
 namespace
 {
@@ -25,6 +26,9 @@ namespace
 
 bool BGJoinAction::Execute(Event /*event*/)
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot))
+        return false;
+
     uint32 queueType = AI_VALUE(uint32, "bg type");
     if (!queueType)  // force join to fill bg
     {
@@ -324,6 +328,9 @@ bool BGJoinAction::shouldJoinBg(BattlegroundQueueTypeId queueTypeId, Battlegroun
 
 bool BGJoinAction::isUseful()
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot))
+        return false;
+
     // do not try if BG bots disabled
     if (!sPlayerbotAIConfig.RandomBotJoinBG)
         return false;
@@ -754,6 +761,13 @@ bool BGStatusAction::isUseful() { return bot->InBattlegroundQueue(); }
 
 bool BGStatusAction::Execute(Event event)
 {
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) && !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot))
+    {
+        sWarbandAutonomousMgr.EnforceStrangerGroupGuardrails(
+            bot, "我只在这片区域历练，就不进战场队列啦，先退队祝你们顺利！");
+        return false;
+    }
+
     uint32 QueueSlot;
     uint32 instanceId;
     uint32 mapId = 0;

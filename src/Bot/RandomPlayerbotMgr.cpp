@@ -3221,7 +3221,7 @@ void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
         // simplicity. line marked for removal.
         player->SetPvP(sWorld->IsPvPRealm());
     }
-    else
+    else if (player->GetSession() && !player->GetSession()->IsHeadless())
     {
         players.push_back(player);
         LOG_DEBUG("playerbots", "Including non-random bot player {} into random bot update", player->GetName().c_str());

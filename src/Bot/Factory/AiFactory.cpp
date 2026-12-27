@@ -24,6 +24,7 @@
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "WarbandAutonomousMgr.h"
 #include "WarlockAiObjectContext.h"
 #include "WarriorAiObjectContext.h"
 
@@ -635,34 +636,34 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
                     PlayerbotAI* masterBotAI = GET_PLAYERBOT_AI(master);
                     if (masterBotAI || sRandomPlayerbotMgr.IsRandomBot(player))
                     {
-                        // nonCombatEngine->addStrategy("pvp", false);
-                        // nonCombatEngine->addStrategy("collision");
-                        // nonCombatEngine->addStrategy("group");
-                        // nonCombatEngine->addStrategy("guild");
-
-                        // if (sPlayerbotAIConfig.AutoDoQuests)
-                        // {
-                        //     // nonCombatEngine->addStrategy("travel");
-                        //     nonCombatEngine->addStrategy("rpg");
-                        // }
-                        // else
-                        // {
-                        //     nonCombatEngine->addStrategy("move random");
-                        // }
-
-                        // if (masterBotAI)
-                        //     nonCombatEngine->addStrategy("maintenance");
-
                         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.RandomBotNonCombatStrategies);
                     }
                     else
                     {
-                        // nonCombatEngine->addStrategy("pvp", false);
                         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.NonCombatStrategies);
                     }
                 }
             }
         }
+    }
+    else if (sWarbandAutonomousMgr.IsAutonomousAlt(player) && !player->InBattleground() &&
+             !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(player))
+    {
+        nonCombatEngine->addStrategy("grind", false);
+
+        if (sPlayerbotAIConfig.EnableNewRpgStrategy)
+            nonCombatEngine->addStrategy("new rpg", false);
+        else if (sPlayerbotAIConfig.AutoDoQuests)
+            nonCombatEngine->addStrategy("rpg", false);
+        else
+            nonCombatEngine->addStrategy("move random", false);
+
+        nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.RandomBotNonCombatStrategies);
+        nonCombatEngine->removeStrategy("follow", false);
+        nonCombatEngine->removeStrategy("stay", false);
+        nonCombatEngine->removeStrategy("lfg", false);
+        nonCombatEngine->removeStrategy("bg", false);
+        nonCombatEngine->removeStrategy("start duel", false);
     }
     else
         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.NonCombatStrategies);
@@ -736,8 +737,11 @@ void AiFactory::AddDefaultDeadStrategies(Player* player, PlayerbotAI* const faca
     (void)facade;  // unused and remove warning
     deadEngine->addStrategiesNoInit("dead", "stay", "chat", "default", "follow", nullptr);
 
-    if (sRandomPlayerbotMgr.IsRandomBot(player) && !player->GetGroup())
+    if ((sRandomPlayerbotMgr.IsRandomBot(player) || sWarbandAutonomousMgr.IsAutonomousAlt(player)) &&
+        (!player->GetGroup() || !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(player)))
+    {
         deadEngine->removeStrategy("follow", false);
+    }
 }
 
 Engine* AiFactory::createDeadEngine(Player* player, PlayerbotAI* const facade, AiObjectContext* AiObjectContext)
@@ -753,7 +757,7 @@ void AiFactory::AddDefaultReactionStrategies(Player* player, PlayerbotAI* const 
 {
     reactionEngine->addStrategies("react", "chat", nullptr);
 
-    if (sRandomPlayerbotMgr.IsRandomBot(player))
+    if (sRandomPlayerbotMgr.IsRandomBot(player) || sWarbandAutonomousMgr.IsAutonomousAlt(player))
         reactionEngine->ChangeStrategy(sPlayerbotAIConfig.RandomBotReactStrategies);
     else
         reactionEngine->ChangeStrategy(sPlayerbotAIConfig.ReactStrategies);
