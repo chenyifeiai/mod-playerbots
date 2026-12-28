@@ -454,12 +454,16 @@ Strategy* Engine::GetStrategy(std::string const name)
 
 void Engine::ProcessTriggers(bool minimal)
 {
-    std::unordered_map<Trigger*, Event> fires;
+    tickCheckedTriggers.clear();
+    tickFiredTriggers.clear();
     uint32 now = getMSTime();
     for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         TriggerNode* node = *i;
         if (!node)
+            continue;
+
+        if (minimal && node->getFirstRelevance() < 100)
             continue;
 
         Trigger* trigger = node->getTrigger();
@@ -472,14 +476,12 @@ void Engine::ProcessTriggers(bool minimal)
         if (!trigger)
             continue;
 
-        if (fires.find(trigger) != fires.end())
+        auto [it, inserted] = tickCheckedTriggers.try_emplace(trigger);
+        if (!inserted)
             continue;
 
         if (testMode || trigger->needCheck(now))
         {
-            if (minimal && node->getFirstRelevance() < 100)
-                continue;
-
             PerfMonitorOperation* pmo = sPerfMonitor.IsEnabled()
                 ? sPerfMonitor.start(PERF_MON_TRIGGER, trigger->getName(), &aiObjectContext->performanceStack)
                 : nullptr;
@@ -493,27 +495,32 @@ void Engine::ProcessTriggers(bool minimal)
             if (trigger->IsBuffTrigger() && !trigger->IsDebuffTrigger())
                 botAI->forceRebuff.NoteBuffProposed();
 
-            fires[trigger] = event;
+            it->second = event;
+            tickFiredTriggers.push_back(trigger);
             LogAction("T:%s", trigger->getName().c_str());
         }
     }
 
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+    if (!tickFiredTriggers.empty())
     {
-        TriggerNode* node = *i;
-        Trigger* trigger = node->getTrigger();
-        if (fires.find(trigger) == fires.end())
-            continue;
+        for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+        {
+            TriggerNode* node = *i;
+            if (!node)
+                continue;
+            Trigger* trigger = node->getTrigger();
+            if (!trigger)
+                continue;
+            auto it = tickCheckedTriggers.find(trigger);
+            if (it == tickCheckedTriggers.end() || !it->second)
+                continue;
 
-        Event event = fires[trigger];
-        MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
+            MultiplyAndPush(node->getHandlers(), 0.0f, false, it->second, "trigger");
+        }
     }
 
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
-    {
-        if (Trigger* trigger = (*i)->getTrigger())
-            trigger->Reset();
-    }
+    for (auto& kv : tickCheckedTriggers)
+        kv.first->Reset();
 }
 
 void Engine::PushDefaultActions()

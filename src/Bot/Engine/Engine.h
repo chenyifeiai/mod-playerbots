@@ -13,6 +13,8 @@
 #include "Strategy.h"
 #include "Trigger.h"
 #include <map>
+#include <unordered_map>
+#include <vector>
 
 class Action;
 class ActionNode;
@@ -114,6 +116,8 @@ protected:
     Queue queue;
     std::vector<TriggerNode*> triggers;
     std::vector<Multiplier*> multipliers;
+    std::unordered_map<Trigger*, Event> tickCheckedTriggers;
+    std::vector<Trigger*> tickFiredTriggers;
     AiObjectContext* aiObjectContext;
     std::map<std::string, Strategy*> strategies;
     float lastRelevance;

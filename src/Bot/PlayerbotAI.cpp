@@ -5076,9 +5076,14 @@ uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
         scaled = static_cast<uint32>(mod * (1.0 - lagProgress));
     }
 
-    // Pre-dampen by half if a recent spike reached >= 70% of the emergency spike hard ceiling
+    // Pre-dampen by half if a recent spike reached >= 70% of the emergency spike hard ceiling,
+    // while preserving the 8% living-world floor below the hard ceiling.
     if (spikeHardCeiling > 0 && maxDiff * 10 >= spikeHardCeiling * 7)
+    {
         scaled /= 2;
+        if (scaled < minLivingFloor)
+            scaled = minLivingFloor;
+    }
 
     return std::max(scaled, minLivingFloor);
 }
