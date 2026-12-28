@@ -108,16 +108,38 @@ protected:
     bool MultiplyAndPush(std::vector<NextAction> actions, float forceRelevance, bool skipPrerequisites, Event event,
                          char const* pushType);
     void Reset();
+    void RebuildTriggerPlan();
     void ProcessTriggers(bool minimal);
     void PushAgain(ActionNode* actionNode, float relevance, Event event);
     virtual Action* InitializeAction(ActionNode* actionNode);
     virtual bool ListenAndExecute(Action* action, Event event);
 
+    struct TriggerTickSlot
+    {
+        Trigger* trigger = nullptr;
+        uint32 checkedStamp = 0;
+        bool fired = false;
+        Event event;
+    };
+
+    struct CompiledTriggerNode
+    {
+        TriggerNode* node = nullptr;
+        Trigger* trigger = nullptr;
+        uint32 slotIdx = 0;
+        float firstRelevance = -1.0f;
+    };
+
     Queue queue;
     std::vector<TriggerNode*> triggers;
     std::vector<Multiplier*> multipliers;
-    std::unordered_map<Trigger*, Event> tickCheckedTriggers;
-    std::vector<Trigger*> tickFiredTriggers;
+    std::vector<TriggerTickSlot> triggerSlots;
+    std::vector<CompiledTriggerNode> compiledAllNodes;
+    std::vector<uint32> compiledMinimalIndices;
+    std::vector<uint32> visitedSlotIndices;
+    uint32 triggerTickStamp = 0;
+    uint64 triggerLayoutEpoch = 0;
+    bool triggerPlanDirty = true;
     AiObjectContext* aiObjectContext;
     std::map<std::string, Strategy*> strategies;
     float lastRelevance;

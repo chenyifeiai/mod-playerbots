@@ -3414,11 +3414,14 @@ Aura* PlayerbotAI::GetAura(std::string const name, Unit* unit, bool checkIsOwner
 
         for (AuraEffect const* aurEff : auras)
         {
+            if (!aurEff)
+                continue;
+
             SpellInfo const* spellInfo = aurEff->GetSpellInfo();
             if (!spellInfo)
                 continue;
 
-            std::string const& auraName = spellInfo->SpellName[0];
+            std::string_view const auraName = spellInfo->SpellName[0];
 
             // Directly skip if name mismatch (both length and content)
             if (auraName.empty() || auraName.length() != wnamepart.length() || !Utf8FitTo(auraName, wnamepart))

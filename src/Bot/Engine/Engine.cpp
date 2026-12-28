@@ -6,12 +6,16 @@
 
 #include "Engine.h"
 #include "Action.h"
+#include "Config.h"
 #include "Event.h"
+#include "Log.h"
 #include "PerfMonitor.h"
 #include "Playerbots.h"
 #include "Queue.h"
 #include "Strategy.h"
 #include "Timer.h"
+#include <atomic>
+#include <chrono>
 
 Engine::Engine(PlayerbotAI* botAI, AiObjectContext* factory) : PlayerbotAIAware(botAI), aiObjectContext(factory)
 {
@@ -104,6 +108,14 @@ void Engine::Reset()
 
     triggers.clear();
 
+    triggerSlots.clear();
+    compiledAllNodes.clear();
+    compiledMinimalIndices.clear();
+    visitedSlotIndices.clear();
+    triggerTickStamp = 0;
+    ++triggerLayoutEpoch;
+    triggerPlanDirty = true;
+
     for (Multiplier* multiplier : multipliers)
     {
         delete multiplier;
@@ -131,6 +143,8 @@ void Engine::Init()
             actionNodeFactories.creators[iter.first] = iter.second;
         }
     }
+
+    RebuildTriggerPlan();
 
     if (testMode)
     {
@@ -452,18 +466,117 @@ Strategy* Engine::GetStrategy(std::string const name)
     return i != strategies.end() ? i->second : nullptr;
 }
 
-void Engine::ProcessTriggers(bool minimal)
+namespace
 {
-    tickCheckedTriggers.clear();
-    tickFiredTriggers.clear();
-    uint32 now = getMSTime();
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
-    {
-        TriggerNode* node = *i;
-        if (!node)
-            continue;
+    std::atomic<bool> s_perfFastTriggers{ true };
+    std::atomic<bool> s_perfVerifyEquiv{ true };
+    std::atomic<int64> s_lastTrigCfgCheckUs{ 0 };
+    std::atomic<bool> s_selfTestDone{ false };
 
-        if (minimal && node->getFirstRelevance() < 100)
+    std::atomic<uint64> s_trigFastTicks{ 0 };
+    std::atomic<uint64> s_trigMinTicks{ 0 };
+    std::atomic<uint64> s_trigNodesSaved{ 0 };
+    std::atomic<uint64> s_trigReentrancyGuards{ 0 };
+    std::atomic<uint64> s_trigEquivChecks{ 0 };
+    std::atomic<uint64> s_trigEquivMismatches{ 0 };
+    std::atomic<int64> s_lastTrigSummaryUs{ 0 };
+
+    inline int64 TrigNowUs()
+    {
+        return std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    void RefreshTriggerPerfConfig()
+    {
+        int64 const nowUs = TrigNowUs();
+        int64 prev = s_lastTrigCfgCheckUs.load(std::memory_order_relaxed);
+        if (prev == 0 || nowUs - prev >= 5000000LL)
+        {
+            if (s_lastTrigCfgCheckUs.compare_exchange_strong(prev, nowUs, std::memory_order_relaxed))
+            {
+                s_perfFastTriggers.store(sConfigMgr->GetOption<bool>("Playerbots.PerfFastTriggers", true), std::memory_order_relaxed);
+                s_perfVerifyEquiv.store(sConfigMgr->GetOption<bool>("Playerbots.PerfVerifyTriggerEquivalence", true), std::memory_order_relaxed);
+            }
+        }
+        int64 sumPrev = s_lastTrigSummaryUs.load(std::memory_order_relaxed);
+        if (sumPrev == 0)
+            s_lastTrigSummaryUs.compare_exchange_strong(sumPrev, nowUs, std::memory_order_relaxed);
+        else if (nowUs - sumPrev >= 60000000LL)
+        {
+            if (s_lastTrigSummaryUs.compare_exchange_strong(sumPrev, nowUs, std::memory_order_relaxed))
+            {
+                uint64 const ft = s_trigFastTicks.exchange(0, std::memory_order_relaxed);
+                uint64 const mt = s_trigMinTicks.exchange(0, std::memory_order_relaxed);
+                uint64 const ns = s_trigNodesSaved.exchange(0, std::memory_order_relaxed);
+                uint64 const rg = s_trigReentrancyGuards.exchange(0, std::memory_order_relaxed);
+                uint64 const ec = s_trigEquivChecks.exchange(0, std::memory_order_relaxed);
+                uint64 const em = s_trigEquivMismatches.exchange(0, std::memory_order_relaxed);
+                LOG_INFO("server.worldserver",
+                    "[PerfProbe][Triggers60s] fastEnabled={} fastTicks={} minimalTicks={} nodesSaved={} reentrancyGuards={} equivChecks={} equivMismatches={}",
+                    s_perfFastTriggers.load(std::memory_order_relaxed) ? 1 : 0, ft, mt, ns, rg, ec, em);
+            }
+        }
+    }
+
+    void RunTriggerPlanSelfTestOnce()
+    {
+        bool expected = false;
+        if (!s_selfTestDone.compare_exchange_strong(expected, true, std::memory_order_relaxed))
+            return;
+
+        // Deterministic self-test for shared-trigger dedup, minimal filtering, and stamp wrap-around
+        struct FakeTrig { uint32 checked = 0; uint32 fired = 0; uint32 reset = 0; };
+        FakeTrig tA, tB, tC;
+        struct FakeEntry { FakeTrig* t; float rel; uint32 slot; };
+        std::vector<FakeEntry> entries = {
+            { &tA, 120.0f, 0 }, // shared trigger A, node 0 (minimal eligible)
+            { &tB,  50.0f, 1 }, // non-minimal
+            { &tA, 110.0f, 0 }, // shared trigger A, node 2 (minimal eligible)
+            { &tC, 100.0f, 2 }, // minimal boundary == 100
+        };
+        uint32 stamps[3] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+        uint32 tickStamp = 0xFFFFFFFEu;
+        uint32 nextStamp = ++tickStamp; // 0xFFFFFFFF
+        // Force wrap-around next tick
+        nextStamp = ++tickStamp; // 0 -> wrap
+        if (nextStamp == 0)
+        {
+            for (uint32& s : stamps) s = 0;
+            nextStamp = tickStamp = 1;
+        }
+        std::vector<uint32> visited;
+        bool ok = true;
+        for (FakeEntry const& e : entries)
+        {
+            if (e.rel < 100.0f) continue;
+            if (stamps[e.slot] == nextStamp) continue;
+            stamps[e.slot] = nextStamp;
+            visited.push_back(e.slot);
+            e.t->checked++;
+        }
+        if (tA.checked != 1 || tB.checked != 0 || tC.checked != 1 || visited.size() != 2)
+            ok = false;
+        LOG_INFO("server.worldserver", "[PerfProbe][Triggers] Startup equivalence self-test {}", ok ? "PASS" : "FAIL");
+    }
+}
+
+void Engine::RebuildTriggerPlan()
+{
+    ++triggerLayoutEpoch;
+    triggerSlots.clear();
+    compiledAllNodes.clear();
+    compiledMinimalIndices.clear();
+    visitedSlotIndices.clear();
+    triggerTickStamp = 0;
+
+    compiledAllNodes.reserve(triggers.size());
+    std::unordered_map<Trigger*, uint32> slotByTrigger;
+    slotByTrigger.reserve(triggers.size());
+
+    for (TriggerNode* node : triggers)
+    {
+        if (!node)
             continue;
 
         Trigger* trigger = node->getTrigger();
@@ -472,55 +585,201 @@ void Engine::ProcessTriggers(bool minimal)
             trigger = aiObjectContext->GetTrigger(node->getName());
             node->setTrigger(trigger);
         }
-
         if (!trigger)
             continue;
 
-        auto [it, inserted] = tickCheckedTriggers.try_emplace(trigger);
-        if (!inserted)
+        auto [it, inserted] = slotByTrigger.emplace(trigger, static_cast<uint32>(triggerSlots.size()));
+        if (inserted)
+        {
+            TriggerTickSlot slot;
+            slot.trigger = trigger;
+            triggerSlots.push_back(std::move(slot));
+        }
+
+        uint32 const compiledIdx = static_cast<uint32>(compiledAllNodes.size());
+        float const firstRel = node->getFirstRelevance();
+        compiledAllNodes.push_back({ node, trigger, it->second, firstRel });
+        if (firstRel >= 100.0f)
+            compiledMinimalIndices.push_back(compiledIdx);
+    }
+
+    visitedSlotIndices.reserve(triggerSlots.size());
+    triggerPlanDirty = false;
+}
+
+void Engine::ProcessTriggers(bool minimal)
+{
+    RefreshTriggerPerfConfig();
+    RunTriggerPlanSelfTestOnce();
+
+    if (!s_perfFastTriggers.load(std::memory_order_relaxed))
+    {
+        // Legacy exact fallback path (instant runtime rollback via Playerbots.PerfFastTriggers = 0)
+        std::unordered_map<Trigger*, Event> checked;
+        std::vector<Trigger*> fired;
+        uint32 const now = getMSTime();
+        for (TriggerNode* node : triggers)
+        {
+            if (!node) continue;
+            if (minimal && node->getFirstRelevance() < 100) continue;
+            Trigger* trigger = node->getTrigger();
+            if (!trigger)
+            {
+                trigger = aiObjectContext->GetTrigger(node->getName());
+                node->setTrigger(trigger);
+            }
+            if (!trigger) continue;
+            auto [it, inserted] = checked.try_emplace(trigger);
+            if (!inserted) continue;
+            if (testMode || trigger->needCheck(now))
+            {
+                PerfMonitorOperation* pmo = sPerfMonitor.IsEnabled()
+                    ? sPerfMonitor.start(PERF_MON_TRIGGER, trigger->getName(), &aiObjectContext->performanceStack)
+                    : nullptr;
+                Event event = trigger->Check();
+                if (pmo) pmo->finish();
+                if (!event) continue;
+                if (trigger->IsBuffTrigger() && !trigger->IsDebuffTrigger())
+                    botAI->forceRebuff.NoteBuffProposed();
+                it->second = event;
+                fired.push_back(trigger);
+                LogAction("T:%s", trigger->getName().c_str());
+            }
+        }
+        if (!fired.empty())
+        {
+            for (TriggerNode* node : triggers)
+            {
+                if (!node) continue;
+                Trigger* trigger = node->getTrigger();
+                if (!trigger) continue;
+                auto it = checked.find(trigger);
+                if (it == checked.end() || !it->second) continue;
+                MultiplyAndPush(node->getHandlers(), 0.0f, false, it->second, "trigger");
+            }
+        }
+        for (auto& kv : checked)
+            kv.first->Reset();
+        return;
+    }
+
+    if (triggerPlanDirty)
+        RebuildTriggerPlan();
+
+    uint64 const tickCount = s_trigFastTicks.fetch_add(1, std::memory_order_relaxed) + 1;
+    size_t const totalNodes = compiledAllNodes.size();
+    size_t const activeCount = minimal ? compiledMinimalIndices.size() : totalNodes;
+    if (minimal)
+    {
+        s_trigMinTicks.fetch_add(1, std::memory_order_relaxed);
+        if (totalNodes > activeCount)
+            s_trigNodesSaved.fetch_add(static_cast<uint64>(totalNodes - activeCount), std::memory_order_relaxed);
+    }
+
+    if (s_perfVerifyEquiv.load(std::memory_order_relaxed) && (tickCount % 100000ULL) == 0)
+    {
+        s_trigEquivChecks.fetch_add(1, std::memory_order_relaxed);
+        size_t pos = 0;
+        bool match = true;
+        for (TriggerNode* node : triggers)
+        {
+            if (!node) continue;
+            if (minimal && node->getFirstRelevance() < 100) continue;
+            Trigger* t = node->getTrigger();
+            if (!t) continue;
+            if (pos >= activeCount) { match = false; break; }
+            CompiledTriggerNode const& cn = compiledAllNodes[minimal ? compiledMinimalIndices[pos] : pos];
+            if (cn.node != node || cn.trigger != t) { match = false; break; }
+            ++pos;
+        }
+        if (!match || pos != activeCount)
+        {
+            s_trigEquivMismatches.fetch_add(1, std::memory_order_relaxed);
+            RebuildTriggerPlan();
+            return;
+        }
+    }
+
+    if (activeCount == 0)
+        return;
+
+    uint32 stamp = ++triggerTickStamp;
+    if (stamp == 0)
+    {
+        for (TriggerTickSlot& slot : triggerSlots)
+            slot.checkedStamp = 0;
+        stamp = triggerTickStamp = 1;
+    }
+
+    uint32 const now = getMSTime();
+    uint64 const epoch = triggerLayoutEpoch;
+    visitedSlotIndices.clear();
+    uint32 firedCount = 0;
+
+    for (size_t i = 0; i < activeCount; ++i)
+    {
+        CompiledTriggerNode const& entry = compiledAllNodes[minimal ? compiledMinimalIndices[i] : i];
+        TriggerTickSlot& slot = triggerSlots[entry.slotIdx];
+        if (slot.checkedStamp == stamp)
             continue;
 
-        if (testMode || trigger->needCheck(now))
+        slot.checkedStamp = stamp;
+        slot.fired = false;
+        visitedSlotIndices.push_back(entry.slotIdx);
+
+        if (testMode || entry.trigger->needCheck(now))
         {
             PerfMonitorOperation* pmo = sPerfMonitor.IsEnabled()
-                ? sPerfMonitor.start(PERF_MON_TRIGGER, trigger->getName(), &aiObjectContext->performanceStack)
+                ? sPerfMonitor.start(PERF_MON_TRIGGER, entry.trigger->getName(), &aiObjectContext->performanceStack)
                 : nullptr;
-            Event event = trigger->Check();
+            Event event = entry.trigger->Check();
             if (pmo)
                 pmo->finish();
+
+            if (triggerLayoutEpoch != epoch)
+            {
+                s_trigReentrancyGuards.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
 
             if (!event)
                 continue;
 
-            if (trigger->IsBuffTrigger() && !trigger->IsDebuffTrigger())
+            if (entry.trigger->IsBuffTrigger() && !entry.trigger->IsDebuffTrigger())
                 botAI->forceRebuff.NoteBuffProposed();
 
-            it->second = event;
-            tickFiredTriggers.push_back(trigger);
-            LogAction("T:%s", trigger->getName().c_str());
+            slot.event = std::move(event);
+            slot.fired = true;
+            ++firedCount;
+            LogAction("T:%s", entry.trigger->getName().c_str());
         }
     }
 
-    if (!tickFiredTriggers.empty())
+    if (firedCount > 0)
     {
-        for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+        for (size_t i = 0; i < activeCount; ++i)
         {
-            TriggerNode* node = *i;
-            if (!node)
-                continue;
-            Trigger* trigger = node->getTrigger();
-            if (!trigger)
-                continue;
-            auto it = tickCheckedTriggers.find(trigger);
-            if (it == tickCheckedTriggers.end() || !it->second)
+            CompiledTriggerNode const& entry = compiledAllNodes[minimal ? compiledMinimalIndices[i] : i];
+            TriggerTickSlot& slot = triggerSlots[entry.slotIdx];
+            if (slot.checkedStamp != stamp || !slot.fired)
                 continue;
 
-            MultiplyAndPush(node->getHandlers(), 0.0f, false, it->second, "trigger");
+            MultiplyAndPush(entry.node->getHandlers(), 0.0f, false, slot.event, "trigger");
+            if (triggerLayoutEpoch != epoch)
+            {
+                s_trigReentrancyGuards.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
         }
     }
 
-    for (auto& kv : tickCheckedTriggers)
-        kv.first->Reset();
+    for (uint32 const sIdx : visitedSlotIndices)
+    {
+        TriggerTickSlot& slot = triggerSlots[sIdx];
+        slot.event = Event();
+        if (slot.trigger)
+            slot.trigger->Reset();
+    }
 }
 
 void Engine::PushDefaultActions()

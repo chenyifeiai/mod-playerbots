@@ -57,7 +57,7 @@ public:
 
     Trigger* getTrigger() { return trigger; }
     void setTrigger(Trigger* trigger) { this->trigger = trigger; }
-    const std::string getName() { return name; }
+    std::string const& getName() const { return name; }
 
     std::vector<NextAction> getHandlers()
     {

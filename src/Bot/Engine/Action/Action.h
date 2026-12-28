@@ -131,7 +131,7 @@ public:
 
     Action* getAction() { return action; }
     void setAction(Action* action) { this->action = action; }
-    const std::string getName() { return name; }
+    std::string const& getName() const { return name; }
 
     std::vector<NextAction> getContinuers()
     {

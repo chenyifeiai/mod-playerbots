@@ -53,6 +53,8 @@ void ReactionEngine::Init()
             actionNodeFactories.creators[iter.first] = iter.second;
         }
     }
+
+    RebuildTriggerPlan();
 }
 
 bool ReactionEngine::FindReaction(bool minimal, bool canControlSelf)
