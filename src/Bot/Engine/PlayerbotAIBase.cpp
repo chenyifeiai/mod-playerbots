@@ -15,7 +15,7 @@ void PlayerbotAIBase::UpdateAI(uint32 elapsed, bool minimal)
     if (totalPmo)
         totalPmo->finish();
 
-    totalPmo = sPerfMonitor.start(PERF_MON_TOTAL, "PlayerbotAIBase::FullTick");
+    totalPmo = sPerfMonitor.IsEnabled() ? sPerfMonitor.start(PERF_MON_TOTAL, "PlayerbotAIBase::FullTick") : nullptr;
 
     if (nextAICheckDelay > elapsed)
         nextAICheckDelay -= elapsed;

@@ -5060,14 +5060,15 @@ uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
     uint32 const diffLimitFloor = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitFloor;
     uint32 const diffLimitCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitCeiling;
 
+    uint32 const minLivingFloor = std::min<uint32>(mod, 8u);
     uint32 scaled = mod;
     if (diffLimitCeiling <= diffLimitFloor)
     {
-        scaled = (avgDiff > diffLimitCeiling) ? 0 : mod;
+        scaled = (avgDiff > diffLimitCeiling) ? minLivingFloor : mod;
     }
     else if (avgDiff >= diffLimitCeiling)
     {
-        return 0;
+        scaled = minLivingFloor;
     }
     else if (avgDiff > diffLimitFloor)
     {
@@ -5079,7 +5080,7 @@ uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
     if (spikeHardCeiling > 0 && maxDiff * 10 >= spikeHardCeiling * 7)
         scaled /= 2;
 
-    return scaled;
+    return std::max(scaled, minLivingFloor);
 }
 
 char const* PlayerbotAI::GetSmartScaleSpikeGateState()
