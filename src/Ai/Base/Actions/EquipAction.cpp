@@ -4,6 +4,7 @@
  * or (at your option) any later version.
  */
 
+#include "DatabaseEnv.h"
 #include "EquipAction.h"
 #include "Event.h"
 #include "ItemCountValue.h"
@@ -12,7 +13,85 @@
 #include "ItemVisitors.h"
 #include "Playerbots.h"
 #include "StatsWeightCalculator.h"
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <unordered_set>
 #include <utility>
+
+namespace
+{
+    // P0 Lock-free-query, DB-failure-safe 60s RAM cache of live Soulcore Fusion core-enchant
+    // item instance GUIDs (protects transferred Gloves/Cloak enchants even on vanilla items).
+    bool IsSoulcoreCoreEnchantedItem(uint32 itemGuidLow, uint32 itemEntry)
+    {
+        static std::mutex cacheMutex;
+        static std::atomic<bool> refreshInProgress{ false };
+        static std::atomic<bool> cacheHealthy{ false };
+        static std::atomic<int64_t> lastRefreshSec{ 0 };
+        static std::unordered_set<uint32> cachedGuids;
+
+        int64_t const nowSec = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        int64_t const prevSec = lastRefreshSec.load(std::memory_order_acquire);
+
+        if ((prevSec == 0 || (nowSec - prevSec) >= 60)
+            && !refreshInProgress.exchange(true, std::memory_order_acq_rel))
+        {
+            // Execute DB queries OUTSIDE cacheMutex so worker threads never stall on I/O.
+            bool ok = false;
+            std::unordered_set<uint32> next;
+            if (QueryResult cntRes = CharacterDatabase.Query(
+                    "SELECT COUNT(*) FROM soulcore_fusion_item_enchants "
+                    "WHERE slot_tier IN ('core_gloves','core_cloak')"))
+            {
+                uint64 const rowCount = cntRes->Fetch()[0].Get<uint64>();
+                if (rowCount == 0)
+                {
+                    ok = true;
+                }
+                else if (QueryResult result = CharacterDatabase.Query(
+                             "SELECT item_guid FROM soulcore_fusion_item_enchants "
+                             "WHERE slot_tier IN ('core_gloves','core_cloak')"))
+                {
+                    do
+                    {
+                        next.insert(result->Fetch()[0].Get<uint32>());
+                    } while (result->NextRow());
+                    ok = true;
+                }
+            }
+
+            if (ok)
+            {
+                std::lock_guard<std::mutex> lock(cacheMutex);
+                cachedGuids.swap(next);
+                cacheHealthy.store(true, std::memory_order_release);
+            }
+            else
+            {
+                // Keep previous cachedGuids intact on transient DB error and enable fallback entry guard.
+                cacheHealthy.store(false, std::memory_order_release);
+            }
+
+            lastRefreshSec.store(nowSec, std::memory_order_release);
+            refreshInProgress.store(false, std::memory_order_release);
+        }
+
+        if (cacheHealthy.load(std::memory_order_acquire))
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            return cachedGuids.find(itemGuidLow) != cachedGuids.end();
+        }
+        // Conservative fallback ONLY when DB cache has not yet succeeded or is transiently unhealthy.
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            if (cachedGuids.find(itemGuidLow) != cachedGuids.end())
+                return true;
+        }
+        return itemEntry >= 998901u && itemEntry <= 998999u;
+    }
+}
 
 bool EquipAction::Execute(Event event)
 {
@@ -364,14 +443,29 @@ ItemIds EquipAction::SelectInventoryItemsToEquip()
 
         ItemUsage usage = AI_VALUE2(ItemUsage, "item upgrade", itemUsageParam);
         if (usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE || usage == ITEM_USAGE_BAD_EQUIP)
+        {
+            // P0 Protect equipped Soulcore core-enchant carriers (Gloves / Cloak) by real item_guid cache + entry range
+            ItemTemplate const* proto = item->GetTemplate();
+            if (proto && (proto->InventoryType == INVTYPE_HANDS || proto->InventoryType == INVTYPE_CLOAK))
+            {
+                EquipmentSlots const checkSlot = (proto->InventoryType == INVTYPE_HANDS) ? EQUIPMENT_SLOT_HANDS : EQUIPMENT_SLOT_BACK;
+                if (Item* curEq = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, checkSlot))
+                {
+                    if (IsSoulcoreCoreEnchantedItem(curEq->GetGUID().GetCounter(), curEq->GetEntry())
+                        && !IsSoulcoreCoreEnchantedItem(item->GetGUID().GetCounter(), itemId))
+                        continue;
+                }
+            }
             items.insert(itemId);
+        }
     }
     return items;
 }
 
 bool EquipUpgradesPacketAction::Execute(Event event)
 {
-    if (!sPlayerbotAIConfig.AutoEquipUpgradeLoot && !sRandomPlayerbotMgr.IsRandomBot(bot))
+    // P0 Respect AutoEquipUpgradeLoot strictly for ALL bots (including random bots)
+    if (!sPlayerbotAIConfig.AutoEquipUpgradeLoot)
         return false;
     std::string const source = event.GetSource();
     if (source == "trade status")

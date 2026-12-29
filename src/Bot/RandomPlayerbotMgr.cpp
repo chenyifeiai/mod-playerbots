@@ -2525,20 +2525,20 @@ void RandomPlayerbotMgr::Randomize(Player* bot)
     if (bot->InBattleground())
         return;
 
-    if (bot->GetLevel() < 3 || (bot->GetLevel() < 56 && bot->getClass() == CLASS_DEATH_KNIGHT))
+    // P0 Protect already-initialized living bots from full RandomizeFirst wipes
+    bool const alreadyInitialized = (GetValue(bot, "level") > 0) || (bot->GetTotalPlayedTime() > 300);
+    bool const allowDowngradeWipe = sPlayerbotAIConfig.DowngradeMaxLevelBot && bot->GetLevel() >= sPlayerbotAIConfig.RandomBotMaxLevel;
+
+    if (!alreadyInitialized || allowDowngradeWipe)
     {
         RandomizeFirst(bot);
     }
-    else if (bot->GetLevel() < sPlayerbotAIConfig.RandomBotMaxLevel || !sPlayerbotAIConfig.DowngradeMaxLevelBot)
+    else
     {
         uint8 level = bot->GetLevel();
         PlayerbotFactory factory(bot, level);
         factory.Randomize(true);
         // IncreaseLevel(bot);
-    }
-    else
-    {
-        RandomizeFirst(bot);
     }
 }
 
@@ -2752,8 +2752,10 @@ void RandomPlayerbotMgr::Refresh(Player* bot)
     if (bot->GetMaxPower(POWER_ENERGY) > 0)
         bot->SetPower(POWER_ENERGY, bot->GetMaxPower(POWER_ENERGY));
 
-    uint32 money = bot->GetMoney();
-    bot->SetMoney(money + 500 * sqrt(urand(1, bot->GetLevel() * 5)));
+    // P0 No unconditional money printing on living-bot refresh; poverty safety floor only
+    uint32 const minFloor = static_cast<uint32>(bot->GetLevel()) * 200u;
+    if (bot->GetMoney() < minFloor)
+        bot->SetMoney(minFloor);
 
     if (bot->GetGroup())
         botAI->LeaveOrDisbandGroup();

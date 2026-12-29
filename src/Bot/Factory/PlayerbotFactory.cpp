@@ -857,9 +857,15 @@ void PlayerbotFactory::Randomize(bool incremental)
             ClearAllItems();
         }
     }
-    ClearInventory();
-    bot->GetSpellHistory()->ResetAllCooldowns();
-    UnbindInstance();
+    // P0 Living-Bot Asset Persistence:
+    // Only full initial creation (!incremental) may wipe inventory, reset cooldowns, or unbind instances.
+    // Periodic incremental cycles MUST preserve real bot goods, Soulcore relics, CDs, and raid locks.
+    if (!incremental)
+    {
+        ClearInventory();
+        bot->GetSpellHistory()->ResetAllCooldowns();
+        UnbindInstance();
+    }
 
     bot->GiveLevel(level);
     bot->InitStatsForLevel(true);
@@ -1081,7 +1087,19 @@ void PlayerbotFactory::Randomize(bool incremental)
 
     pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Save");
     LOG_DEBUG("playerbots", "Saving to DB...");
-    bot->SetMoney(urand(level * 100000, level * 5 * 100000));
+    // P0 Living-Bot Gold Persistence:
+    // Full birth (!incremental) grants starter wealth once.
+    // Periodic incremental cycles NEVER overwrite earned gold — only protect against total bankruptcy (< level * 50s).
+    if (!incremental)
+    {
+        bot->SetMoney(urand(level * 100000, level * 5 * 100000));
+    }
+    else
+    {
+        uint32 const minRepairFloor = level * 500u;
+        if (bot->GetMoney() < minRepairFloor)
+            bot->SetMoney(minRepairFloor);
+    }
     bot->SetHealth(bot->GetMaxHealth());
     bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
     bot->SaveToDB(false, false);
@@ -1099,7 +1117,8 @@ void PlayerbotFactory::Refresh()
     //     InitEquipment(true);
     // }
     InitAttunementQuests();
-    ClearInventory();
+    // P0 Living-Bot Asset Persistence: Refresh() must NEVER wipe playerbot bags!
+    // ClearInventory();
     InitAmmo();
     InitFood();
     InitReagents();
@@ -1124,7 +1143,8 @@ void PlayerbotFactory::Refresh()
     bot->DurabilityRepairAll(false, 1.0f, false);
     if (bot->isDead())
         bot->ResurrectPlayer(1.0f, false);
-    uint32 money = urand(level * 1000, level * 5 * 1000);
+    // P0 Living-Bot Gold Persistence: keep only minimal emergency repair floor (max 1.6G at Lv 80)
+    uint32 const money = level * 200u;
     if (bot->GetMoney() < money)
         bot->SetMoney(money);
     // bot->SaveToDB(false, false);
@@ -1980,6 +2000,10 @@ private:
             return false;
 
         if (sPlayerbotAIConfig.IsInRandomQuestItemList(id))
+            return true;
+
+        // P0 Protect Soulcore relic & Wave 1 milestone items (998901..998999)
+        if (id >= 998901u && id <= 998999u)
             return true;
 
         return false;
