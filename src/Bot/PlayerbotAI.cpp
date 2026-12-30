@@ -5,6 +5,7 @@
  */
 
 #include "PlayerbotAI.h"
+#include "TradeData.h"
 #include "AiFactory.h"
 #include "BudgetValues.h"
 #include "ChannelMgr.h"
@@ -267,6 +268,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Early return if bot is in invalid state
     if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->IsBeingTeleported() ||
         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
+        return;
+
+    if (_goldGift.requestId && UpdateGoldGift(elapsed))
         return;
 
     // Bots send no movement opcodes, so m_lastFallZ stays frozen and Player::IsFalling() (a Z test
@@ -1244,6 +1248,12 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
         return;
 
     if (!bot || !bot->IsInWorld() || bot->IsDuringRemoveFromWorld())
+        return;
+
+    // The gift plan owns only this outbound trade. Do not queue the normal barter handler.
+    if (_goldGift.initiated &&
+        (packet.GetOpcode() == SMSG_TRADE_STATUS || packet.GetOpcode() == SMSG_TRADE_STATUS_EXTENDED) &&
+        bot->GetTrader() && bot->GetTrader()->GetGUID() == _goldGift.recipient && bot->GetTradeData()->IsInitiator())
         return;
 
     switch (packet.GetOpcode())
