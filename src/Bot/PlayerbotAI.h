@@ -415,7 +415,8 @@ public:
     std::string const HandleRemoteCommand(std::string const command);
     void HandleCommand(uint32 type, std::string const text, Player* fromPlayer);
     void QueueChatResponse(const ChatQueuedReply reply);
-    bool StartGoldGift(Player* recipient, uint32 requestId);
+    bool StartSocialPlan(Player* recipient, uint32 requestId, std::string const& intent, bool voluntary = false);
+    std::string DescribeSocialPlan() const;
     void HandleBotOutgoingPacket(WorldPacket const& packet);
     void HandleMasterIncomingPacket(WorldPacket const& packet);
     void HandleMasterOutgoingPacket(WorldPacket const& packet);
@@ -654,16 +655,32 @@ private:
     static void _fillGearScoreData(Player* player, Item* item, std::vector<uint32>* gearScore, uint32& twoHandScore,
                                    bool mixed = false);
     bool IsTellAllowed(PlayerbotSecurityLevel securityLevel = PLAYERBOT_SECURITY_ALLOW_ALL);
-    struct GoldGift
+    enum class SocialPhase { Prepare, Casting, Approach, Trading };
+    struct SocialPlan
     {
         ObjectGuid recipient;
+        ObjectGuid item;
+        ObjectGuid enemy;
+        std::string intent;
         uint32 requestId = 0;
-        uint32 remainingMs = 0;
-        bool initiated = false;
+        uint32 started = 0;
+        uint32 spell = 0;
+        uint32 product = 0;
+        uint32 before = 0;
+        uint32 nextCheckMs = 0;
+        SocialPhase phase = SocialPhase::Prepare;
+        bool voluntary = false;
         bool offered = false;
+        bool moved = false;
     };
-    GoldGift _goldGift;
-    bool UpdateGoldGift(uint32 elapsed);
+    SocialPlan _social;
+    std::string _lastSocialResult;
+    uint32 _lastSocialTime = 0;
+    bool OwnsSocialTrade() const;
+    bool FinishSocialPlan(char const* result, char const* reply = nullptr);
+    bool UpdateSocialPlan(uint32 elapsed);
+    bool UpdateSocialTrade(Player* recipient);
+    bool VerifySocialCast(Player* recipient);
     void UpdateAIGroupMaster();
     Item* FindItemInInventory(std::function<bool(ItemTemplate const*)> checkItem) const;
     void ForEachItemInInventory(std::function<bool(Item* item, ItemTemplate const* proto)> visit) const;

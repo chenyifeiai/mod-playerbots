@@ -36,6 +36,7 @@ public:
         };
 
         static ChatCommandTable playerbotsCommandTable = {
+            {"life", HandleLifeCommand, SEC_GAMEMASTER, Console::No},
             {"bot", HandlePlayerbotCommand, SEC_PLAYER, Console::No},
             {"exec", HandleExecCommand, SEC_GAMEMASTER, Console::Yes},
             {"inspect", HandleInspectCommand, SEC_GAMEMASTER, Console::Yes},
@@ -52,6 +53,16 @@ public:
         };
 
         return commandTable;
+    }
+
+    static bool HandleLifeCommand(ChatHandler* handler, Tail args)
+    {
+        Player* target = handler->getSelectedPlayer();
+        PlayerbotAI* ai = target ? PlayerbotsMgr::instance().GetPlayerbotAI(target) : nullptr;
+        if (!ai || (!args.empty() && args != "inspect"))
+            return false;
+        handler->PSendSysMessage("{}: {}", target->GetName(), ai->DescribeSocialPlan());
+        return true;
     }
 
     static bool HandlePlayerbotCommand(ChatHandler* handler, char const* args)
