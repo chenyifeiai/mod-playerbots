@@ -423,6 +423,15 @@ public:
     bool AutoTeleportForLevel;
     bool RandomBotGroupNearby;
     int32 EnableRandomBotTrading;
+    bool HumanMotionEnabled;
+    bool HumanMotionRunJumpEnabled;
+    bool HumanMotionMountedJumpEnabled;
+    bool HumanMotionFollowJumpEnabled;
+    bool HumanMotionTurnBeforeMoveEnabled;
+    bool HumanMotionListenTurnEnabled;
+    uint32 HumanMotionMaxHopsPerViewerPerSec;
+    uint32 HumanMotionMinCooldownMs;
+    uint32 HumanMotionMaxCooldownMs;
     uint32 TweakValue;  // Debugging config
 
     uint32 RandomBotArenaTeamMaxRating;

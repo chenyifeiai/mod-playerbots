@@ -8,6 +8,7 @@
 #include "Chat.h"
 #include "ChatCommandTags.h"
 #include "GuildTaskMgr.h"
+#include "HumanMotion.h"
 #include "PerfMonitor.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotMgr.h"
@@ -57,6 +58,11 @@ public:
 
     static bool HandleLifeCommand(ChatHandler* handler, Tail args)
     {
+        if (args == "motion")
+        {
+            handler->PSendSysMessage("{}", HumanMotion::FormatStats());
+            return true;
+        }
         Player* target = handler->getSelectedPlayer();
         PlayerbotAI* ai = target ? PlayerbotsMgr::instance().GetPlayerbotAI(target) : nullptr;
         if (!ai || (!args.empty() && args != "inspect"))

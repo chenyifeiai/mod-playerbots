@@ -1823,6 +1823,9 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
         unit->UpdatePosition(unit->GetPositionX(), unit->GetPositionY(), gZ, false);
     }
 
+    if (unit == bot && !backwards && botAI->TryDeferTurnBeforeMove(x, y, z, generatePath))
+        return;
+
     mm->Clear();
     if (backwards)
     {

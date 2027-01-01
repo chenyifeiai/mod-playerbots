@@ -13,6 +13,7 @@
 #include "CreatureData.h"
 #include "Event.h"
 #include "ForceRebuff.h"
+#include "HumanMotion.h"
 #include "Item.h"
 #include "NewRpgInfo.h"
 #include "NewRpgStrategy.h"
@@ -430,6 +431,9 @@ public:
     std::string BuildSocialContextJson(Player* player, std::string_view addressMode) const;
     std::string DescribeSocialPlan() const;
     void NotifySocialDuelEnd(Player* opponent, bool botWon, bool fled);
+    bool HasActiveSocialPlan() const { return !_social.intent.empty(); }
+    bool TryDeferTurnBeforeMove(float x, float y, float z, bool generatePath);
+    void NotifySocialListenTurn(Player* speaker);
     void HandleBotOutgoingPacket(WorldPacket const& packet);
     void HandleMasterIncomingPacket(WorldPacket const& packet);
     void HandleMasterOutgoingPacket(WorldPacket const& packet);
@@ -698,6 +702,7 @@ private:
         bool summonAssisted = false;
     };
     SocialPlan _social;
+    HumanMotion::State _humanMotion;
     std::string _lastSocialResult;
     uint32 _lastSocialTime = 0;
     uint32 _lastSocialDuelOutboxId = 0;

@@ -19,7 +19,9 @@
 #include "GatherNodeMgr.h"
 #include "GlobalScript.h"
 #include "GuildTaskMgr.h"
+#include "HumanMotion.h"
 #include "LootAction.h"
+#include "Opcodes.h"
 #include "PlayerScript.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotCommandScript.h"
@@ -555,8 +557,13 @@ public:
     bool CanPacketReceive(WorldSession* session, WorldPacket const& packet) override
     {
         if (Player* player = session->GetPlayer())
+        {
+            if (packet.GetOpcode() == MSG_MOVE_JUMP && IsRealPlayer(player))
+                HumanMotion::OnRealPlayerJump(player);
+
             if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
                 playerbotMgr->HandleMasterIncomingPacket(packet);
+        }
 
         return true;
     }
@@ -680,6 +687,7 @@ public:
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
         sWarbandAutonomousMgr.UpdateAI(diff);  // Autonomous warband lifecycle & load circuit breaker
+        HumanMotion::UpdateViewerSnapshot();   // World thread only: refresh POD real-viewer cache every 500ms
     }
 
     // Runs before the sessions are kicked on server shutdown

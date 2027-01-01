@@ -335,6 +335,16 @@ std::string PlayerbotAI::BuildSocialContextJson(Player* player, std::string_view
     return SocialContext::BuildJson(bot, player, addressMode, _social.actionName.empty() ? _social.intent : _social.actionName);
 }
 
+bool PlayerbotAI::TryDeferTurnBeforeMove(float x, float y, float z, bool generatePath)
+{
+    return HumanMotion::TryDeferTurnBeforeMove(bot, this, _humanMotion, x, y, z, generatePath);
+}
+
+void PlayerbotAI::NotifySocialListenTurn(Player* speaker)
+{
+    HumanMotion::StartListenTurn(bot, this, _humanMotion, speaker);
+}
+
 bool PlayerbotAI::OwnsSocialTrade() const
 {
     return _social.phase == SocialPhase::Trading && bot->GetTrader() &&
@@ -373,6 +383,7 @@ bool PlayerbotAI::FinishSocialPlan(char const* status, char const* reasonCode, s
 
     _lastSocialResult = actionLabel + " #" + std::to_string(_social.requestId) + " " + status + ":" + reasonCode;
     LOG_INFO("playerbots", "[BotLife] {} {}", bot->GetGUID().ToString(), _lastSocialResult);
+    HumanMotion::ClearForSocialAction(bot, _humanMotion);
     _social = {};
     _lastSocialTime = getMSTime();
     return false;
@@ -436,6 +447,7 @@ bool PlayerbotAI::StartSocialAction(Player* recipient, SocialActionRequest const
     std::string const& action = request.action;
     if (action == "stop" || action == "cancel_plan" || action == "cancel")
     {
+        HumanMotion::ClearForSocialAction(bot, _humanMotion);
         if (_social.intent.empty())
         {
             bot->StopMovingOnCurrentPos();
@@ -600,6 +612,7 @@ bool PlayerbotAI::StartSocialAction(Player* recipient, SocialActionRequest const
         bot->SetFacingToObject(recipient);
         if (bot->CastSpell(recipient, SocialSpells::SPELL_DUEL, false) != SPELL_CAST_OK)
             return reject("duel_cast_failed");
+        HumanMotion::ClearForSocialAction(bot, _humanMotion);
         _lastSocialDuelOutboxId = request.outboxId;
         _lastSocialDuelOpponent = recipient->GetGUID();
         _lastSocialDuelFollowup = request.followupPolicy;
@@ -625,6 +638,7 @@ bool PlayerbotAI::StartSocialAction(Player* recipient, SocialActionRequest const
             bot->GetSession()->HandleDuelAcceptedOpcode(pkt);
             if (!bot->duel || bot->duel->State != DUEL_STATE_COUNTDOWN)
                 return reject("duel_accept_failed");
+            HumanMotion::ClearForSocialAction(bot, _humanMotion);
             ResetStrategies();
             _lastSocialDuelOutboxId = request.outboxId;
             _lastSocialDuelOpponent = recipient->GetGUID();
@@ -691,6 +705,7 @@ bool PlayerbotAI::StartSocialAction(Player* recipient, SocialActionRequest const
         assistEnemyGuid = enemy->GetGUID();
     }
 
+    HumanMotion::ClearForSocialAction(bot, _humanMotion);
     _social = {};
     _social.intent = intent;
     _social.actionName = action;

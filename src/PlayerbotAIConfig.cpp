@@ -749,6 +749,16 @@ bool PlayerbotAIConfig::Initialize()
     LimitGearExpansion = sConfigMgr->GetOption<int32>("Playerbots.LimitGearExpansion", 1);
     RandomBotStartingLevel = sConfigMgr->GetOption<int32>("Playerbots.RandombotStartingLevel", 1);
     EnableRandomBotTrading = sConfigMgr->GetOption<int32>("Playerbots.EnableRandomBotTrading", 1);
+    HumanMotionEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.Enabled", true);
+    HumanMotionRunJumpEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.RunJumpEnabled", true);
+    HumanMotionMountedJumpEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.MountedJumpEnabled", false);
+    HumanMotionFollowJumpEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.FollowJumpEnabled", true);
+    HumanMotionTurnBeforeMoveEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.TurnBeforeMoveEnabled", true);
+    HumanMotionListenTurnEnabled = sConfigMgr->GetOption<bool>("Playerbots.HumanMotion.ListenTurnEnabled", true);
+    HumanMotionMaxHopsPerViewerPerSec =
+        sConfigMgr->GetOption<uint32>("Playerbots.HumanMotion.MaxHopsPerViewerPerSec", 2);
+    HumanMotionMinCooldownMs = sConfigMgr->GetOption<uint32>("Playerbots.HumanMotion.MinCooldownMs", 8000);
+    HumanMotionMaxCooldownMs = sConfigMgr->GetOption<uint32>("Playerbots.HumanMotion.MaxCooldownMs", 25000);
     GearScoreCheck = sConfigMgr->GetOption<bool>("Playerbots.GearScoreCheck", false);
     RandomBotPreQuests = sConfigMgr->GetOption<bool>("Playerbots.PreQuests", false);
 

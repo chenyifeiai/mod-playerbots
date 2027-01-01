@@ -795,6 +795,18 @@ Playerbots.LimitTalentsExpansion = 0
 # Default: 1 (enabled)
 Playerbots.EnableRandomBotTrading = 1
 
+# Humanized movement micro-behaviors (active only within real player sight range)
+# Default: Enabled=1, RunJumpEnabled=1, MountedJumpEnabled=0, FollowJumpEnabled=1, TurnBeforeMoveEnabled=1, ListenTurnEnabled=1
+Playerbots.HumanMotion.Enabled = 1
+Playerbots.HumanMotion.RunJumpEnabled = 1
+Playerbots.HumanMotion.MountedJumpEnabled = 0
+Playerbots.HumanMotion.FollowJumpEnabled = 1
+Playerbots.HumanMotion.TurnBeforeMoveEnabled = 1
+Playerbots.HumanMotion.ListenTurnEnabled = 1
+Playerbots.HumanMotion.MaxHopsPerViewerPerSec = 2
+Playerbots.HumanMotion.MinCooldownMs = 8000
+Playerbots.HumanMotion.MaxCooldownMs = 25000
+
 # Configure message prefixes which will be excluded in analysis in trade action to open trade window
 Playerbots.TradeActionExcludedPrefixes = "RPLL_H_,DBMv4,{звезда} Questie,{rt1} Questie"
 
