@@ -12,6 +12,8 @@
 #include "ObjectMgr.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "RandomPlayerbotMgr.h"
+#include "WorldSession.h"
 
 bool LootRollAction::Execute(Event /*event*/)
 {
@@ -100,9 +102,38 @@ bool LootRollAction::Execute(Event /*event*/)
         else if (vote == GREED && !sPlayerbotAIConfig.LootGreedRollLevel)
             vote = PASS;
 
-        // A refused Need becomes Greed. A refused Disenchant follows LootGreedRollLevel.
+        // Player-owned altbot courtesy guardrail: never roll NEED against real humans from other accounts.
+        // Pure same-account parties, SelfBots (non-headless), and living-world RandomBots are unaffected.
+        if (vote == NEED && sPlayerbotAIConfig.AltBotMixedGroupNeedCap &&
+            bot->GetSession() && bot->GetSession()->IsHeadless() &&
+            !sRandomPlayerbotMgr.IsRandomBot(bot))
+        {
+            uint32 const botAccId = bot->GetSession()->GetAccountId();
+            bool hasOtherAccountHuman = false;
+            for (GroupReference const* gref = group->GetFirstMember(); gref; gref = gref->next())
+            {
+                Player const* member = gref->GetSource();
+                if (!member || member == bot || !member->GetSession())
+                    continue;
+                if (!member->GetSession()->IsHeadless() && member->GetSession()->GetAccountId() != botAccId)
+                {
+                    hasOtherAccountHuman = true;
+                    break;
+                }
+            }
+            if (hasOtherAccountHuman)
+                vote = sPlayerbotAIConfig.LootGreedRollLevel ? GREED : PASS;
+        }
+
+        // A refused Need becomes Greed (if allowed). A refused Disenchant or Greed falls back safely.
         if (!roll->IsVoteAllowed(bot->GetGUID(), vote))
-            vote = (vote == NEED || sPlayerbotAIConfig.LootGreedRollLevel) ? GREED : PASS;
+        {
+            if ((vote == NEED || (vote == DISENCHANT && sPlayerbotAIConfig.LootGreedRollLevel)) &&
+                roll->IsVoteAllowed(bot->GetGUID(), GREED))
+                vote = GREED;
+            else
+                vote = PASS;
+        }
 
         switch (group->GetLootMethod())
         {

@@ -649,16 +649,29 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
     else if (sWarbandAutonomousMgr.IsAutonomousAlt(player) && !player->InBattleground() &&
              !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(player))
     {
-        nonCombatEngine->addStrategy("grind", false);
+        uint8 const autoMode = sWarbandAutonomousMgr.GetAutonomousMode(player);
+        bool const isGatherMode = (autoMode == WARBAND_AUTO_MODE_GATHER);
+
+        if (isGatherMode)
+        {
+            nonCombatEngine->addStrategy("gather", false);
+            nonCombatEngine->addStrategy("loot", false);
+        }
+        else
+        {
+            nonCombatEngine->addStrategy("grind", false);
+        }
 
         if (sPlayerbotAIConfig.EnableNewRpgStrategy)
             nonCombatEngine->addStrategy("new rpg", false);
-        else if (sPlayerbotAIConfig.AutoDoQuests)
+        else if (isGatherMode || sPlayerbotAIConfig.AutoDoQuests)
             nonCombatEngine->addStrategy("rpg", false);
         else
             nonCombatEngine->addStrategy("move random", false);
 
         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.RandomBotNonCombatStrategies);
+        if (isGatherMode)
+            nonCombatEngine->removeStrategy("grind", false);
         nonCombatEngine->removeStrategy("follow", false);
         nonCombatEngine->removeStrategy("stay", false);
         nonCombatEngine->removeStrategy("lfg", false);

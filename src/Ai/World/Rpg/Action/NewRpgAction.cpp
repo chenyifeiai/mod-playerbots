@@ -24,6 +24,7 @@
 #include "PathGenerator.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "PlayerbotAIConfig.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
 #include "QuestDef.h"
@@ -31,6 +32,7 @@
 #include "SharedDefines.h"
 #include "Timer.h"
 #include "TravelMgr.h"
+#include "WarbandAutonomousMgr.h"
 #include "WaypointMovementGenerator.h"
 #include "G3D/Vector2.h"
 #include <cmath>
@@ -253,6 +255,19 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
     switch (status)
     {
         case RPG_IDLE:
+            if (sWarbandAutonomousMgr.IsAutonomousAlt(bot) &&
+                !sWarbandAutonomousMgr.HasSameAccountHumanInGroup(bot) &&
+                sWarbandAutonomousMgr.GetAutonomousMode(bot) == WARBAND_AUTO_MODE_GATHER)
+            {
+                if (sPlayerbotAIConfig.RpgStatusProbWeight[RPG_DO_GATHER] > 0 &&
+                    CheckRpgStatusAvailable(RPG_DO_GATHER) && urand(1, 100) <= 80)
+                {
+                    info.ChangeToDoGather();
+                    return true;
+                }
+                return RandomChangeStatus({RPG_DO_GATHER, RPG_GO_CAMP, RPG_WANDER_NPC,
+                                           RPG_TRAVEL_FLIGHT, RPG_REST});
+            }
             return RandomChangeStatus({RPG_GO_CAMP, RPG_GO_GRIND, RPG_WANDER_RANDOM, RPG_WANDER_NPC, RPG_DO_QUEST,
                                        RPG_TRAVEL_FLIGHT, RPG_REST, RPG_OUTDOOR_PVP, RPG_DO_GATHER});
 

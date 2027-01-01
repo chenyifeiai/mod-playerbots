@@ -144,11 +144,11 @@ Playerbots.RandomBotCountMode = 0
 #
 
 # The maximum number of bots that a player can control simultaneously
-Playerbots.MaxAddedBots = 40
+Playerbots.MaxAddedBots = 9
 
 # Enable/Disable creating bots by addclass command (0 = GM only, 1 = enabled)
-# Default: 1 (enabled)
-Playerbots.AddClassCommand = 1
+# Default: 0 (GM only)
+Playerbots.AddClassCommand = 0
 
 # Pick a random eligible character each time the addclass command adds a bot of a given class.
 # When disabled, addclass keeps adding the same character for a class as long as it is available,
@@ -172,7 +172,7 @@ Playerbots.BotAutologin = 0
 Playerbots.AllowAccountBots = 1
 
 # Allow/deny inviting altbots in the player's guild
-Playerbots.AllowGuildBots = 1
+Playerbots.AllowGuildBots = 0
 
 # Allow linking accounts for shared altbot control
 Playerbots.AllowTrustedAccountBots = 1
@@ -330,6 +330,12 @@ Playerbots.LootNeedRollLevel = 1
 # If disabled, bots will PASS instead of GREED on all items
 # Default: 0 (disabled - bots only NEED or PASS)
 Playerbots.LootGreedRollLevel = 0
+
+# Downgrade player-owned altbots' NEED loot rolls to GREED (or PASS if greed is disabled)
+# whenever the group/raid includes any online real human player from a different account.
+# Pure same-account groups and living-world RandomBots are unaffected.
+# Default: 1 (enabled)
+Playerbots.AltBotMixedGroupNeedCap = 1
 
 # Enable bots to roll on recipes. Will NEED on learnable profession recipes they don't already know
 # Bots will roll GREED on BoE recipes they can't learn if LootRollGreed is enabled.

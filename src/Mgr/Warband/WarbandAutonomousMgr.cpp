@@ -44,6 +44,42 @@ namespace
     constexpr uint32 SPELL_HEARTHSTONE = 8690;
     constexpr uint32 DEFAULT_STARTER_ENERGY_SEC = 7200; // 2h default floor when enabled without prior feast
     constexpr uint32 MAX_ENERGY_CAP_SEC = 28800;        // 8h cap
+    constexpr uint32 MAX_FLIGHT_REIMBURSE_COPPER = 500000; // 50g hard safety cap per master-reimbursed flight
+
+    std::string FormatCopperZh(uint32 copper)
+    {
+        uint32 const g = copper / 10000;
+        uint32 const s = (copper % 10000) / 100;
+        uint32 const c = copper % 100;
+        std::ostringstream ss;
+        if (g > 0)
+            ss << g << "金";
+        if (s > 0)
+            ss << s << "银";
+        if (c > 0 || (g == 0 && s == 0))
+            ss << c << "铜";
+        return ss.str();
+    }
+
+    // Compute exact real DBC taxi fare for a validated route without Dijkstra tie-breaker inflation.
+    bool ComputeExactRouteTaxiCost(std::vector<uint32> const& route, uint32& outExactCost)
+    {
+        outExactCost = 0;
+        if (route.size() < 2)
+            return false;
+        for (size_t i = 1; i < route.size(); ++i)
+        {
+            uint32 edgePath = 0;
+            uint32 edgeCost = 0;
+            sObjectMgr->GetTaxiPath(route[i - 1], route[i], edgePath, edgeCost);
+            if (!edgePath)
+                return false;
+            if (edgeCost > static_cast<uint32>(MAX_MONEY_AMOUNT) - outExactCost)
+                return false;
+            outExactCost += edgeCost;
+        }
+        return true;
+    }
 
     std::string GetLocalizedZoneName(uint32 zoneId)
     {
@@ -225,6 +261,7 @@ void WarbandAutonomousMgr::SyncFromDB()
         "FROM soulcore_warband_autonomous");
 
     std::unordered_set<uint32> seenGuids;
+    std::vector<ObjectGuid> botsToRefreshMode;
     if (res)
     {
         do
@@ -254,7 +291,9 @@ void WarbandAutonomousMgr::SyncFromDB()
             else
             {
                 // Preserve live in-memory map/zone/level when bot is currently online; accept external mode/energy/cap updates
-                bool const isOnlineHere = (GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(rec.guidLow)) != nullptr);
+                ObjectGuid const botGuid = ObjectGuid::Create<HighGuid::Player>(rec.guidLow);
+                bool const isOnlineHere = (GetPlayerBot(botGuid) != nullptr);
+                uint8 const prevMode = it->second.mode;
                 it->second.accountId     = rec.accountId;
                 it->second.mode          = rec.mode;
                 it->second.energySec     = rec.energySec;
@@ -268,6 +307,12 @@ void WarbandAutonomousMgr::SyncFromDB()
                     it->second.lastLevel = rec.lastLevel;
                 }
                 it->second.returnHomePending = rec.returnHomePending;
+
+                if (isOnlineHere && prevMode != rec.mode &&
+                    (rec.mode == WARBAND_AUTO_MODE_ADVENTURE || rec.mode == WARBAND_AUTO_MODE_GATHER))
+                {
+                    botsToRefreshMode.push_back(botGuid);
+                }
             }
         } while (res->NextRow());
     }
@@ -290,6 +335,12 @@ void WarbandAutonomousMgr::SyncFromDB()
         {
             ++it;
         }
+    }
+
+    for (ObjectGuid const& botGuid : botsToRefreshMode)
+    {
+        if (Player* bot = GetPlayerBot(botGuid))
+            RefreshOnlineBotModeStrategies(bot);
     }
 }
 
@@ -343,10 +394,11 @@ uint32 WarbandAutonomousMgr::CountHeadlessInstanceBots() const
 
 uint32 WarbandAutonomousMgr::GetEffectivePoolCap(uint32& outInstanceUsed) const
 {
+    // Retain headless dungeon randombot count as telemetry only; player autonomous warband alts use their
+    // own dedicated m_maxConcurrent pool guarded by EvaluateCircuitBreaker + m_maxPerAccount so dungeon
+    // randombots never starve player alts when server load and tick diff are healthy.
     outInstanceUsed = CountHeadlessInstanceBots();
-    if (outInstanceUsed >= m_maxConcurrent)
-        return 0;
-    return m_maxConcurrent - outInstanceUsed;
+    return m_maxConcurrent;
 }
 
 uint32 WarbandAutonomousMgr::CountAccountActiveOrPending(uint32 accountId) const
@@ -599,6 +651,63 @@ void WarbandAutonomousMgr::RestAndLogoutExhaustedBot(Player* bot)
     LogoutPlayerBot(guid, true);
 }
 
+void WarbandAutonomousMgr::RefreshOnlineBotModeStrategies(Player* bot)
+{
+    if (!bot || !bot->IsInWorld() || !IsAutonomousAlt(bot) || HasSameAccountHumanInGroup(bot))
+        return;
+
+    if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+    {
+        botAI->ResetStrategies();
+        if (bot->IsAlive() && !bot->IsInCombat() && !bot->HasUnitState(UNIT_STATE_IN_FLIGHT))
+            botAI->rpgInfo.ChangeToIdle();
+
+        LOG_INFO("playerbots",
+                 "[WarbandAutonomous] Refreshed live strategies for autonomous alt {} (GUID {}) -> mode={}",
+                 bot->GetName(), bot->GetGUID().GetCounter(), uint32(GetAutonomousMode(bot)));
+    }
+}
+
+void WarbandAutonomousMgr::ProcessPendingAutoGatherShifts()
+{
+    std::vector<uint32> pendingGuids;
+    {
+        std::lock_guard<std::mutex> lock(m_pendingModeRefreshMutex);
+        if (m_pendingAutoGatherShiftGuids.empty())
+            return;
+        pendingGuids.assign(m_pendingAutoGatherShiftGuids.begin(), m_pendingAutoGatherShiftGuids.end());
+        m_pendingAutoGatherShiftGuids.clear();
+    }
+
+    for (uint32 guidLow : pendingGuids)
+    {
+        auto it = m_records.find(guidLow);
+        if (it == m_records.end() || it->second.mode != WARBAND_AUTO_MODE_ADVENTURE)
+            continue;
+
+        it->second.mode = WARBAND_AUTO_MODE_GATHER;
+        // Use DirectExecute on the same sync DB connection before SyncFromDB() so a subsequent query
+        // never observes a stale mode=1 row from an uncommitted async SQL update.
+        CharacterDatabase.DirectExecute(
+            "UPDATE soulcore_warband_autonomous SET mode = {} WHERE guid = {}",
+            uint32(WARBAND_AUTO_MODE_GATHER), guidLow);
+
+        if (Player* bot = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(guidLow)))
+        {
+            LOG_INFO("playerbots",
+                     "[WarbandAutonomous] Alt {} (GUID {}) caught up to account max level {}, auto-shifting mode 1->2 (gather/daily)",
+                     bot->GetName(), guidLow, uint32(it->second.maxOwnerLevel));
+            RefreshOnlineBotModeStrategies(bot);
+        }
+        else
+        {
+            LOG_INFO("playerbots",
+                     "[WarbandAutonomous] Alt GUID {} caught up to account max level {}, auto-shifting mode 1->2 (gather/daily)",
+                     guidLow, uint32(it->second.maxOwnerLevel));
+        }
+    }
+}
+
 void WarbandAutonomousMgr::TickOnlineAutonomousBots(uint64 now, uint32 elapsedSec)
 {
     if (playerBots.empty())
@@ -758,6 +867,8 @@ void WarbandAutonomousMgr::UpdateAIInternal(uint32 elapsed, bool /*minimal*/)
         else
             ++it;
     }
+
+    ProcessPendingAutoGatherShifts();
 
     if (now >= m_lastSyncAt + 10)
     {
@@ -998,6 +1109,18 @@ bool WarbandAutonomousMgr::IsAutonomousAlt(Player const* player) const
     return false;
 }
 
+uint8 WarbandAutonomousMgr::GetAutonomousMode(Player const* player) const
+{
+    if (!player || !IsAutonomousAlt(player))
+        return WARBAND_AUTO_MODE_PINNED;
+
+    auto it = m_records.find(player->GetGUID().GetCounter());
+    if (it == m_records.end())
+        return WARBAND_AUTO_MODE_PINNED;
+
+    return it->second.mode;
+}
+
 bool WarbandAutonomousMgr::HasSameAccountHumanInGroup(Player const* bot) const
 {
     if (!bot || !bot->GetSession())
@@ -1150,13 +1273,11 @@ bool WarbandAutonomousMgr::ShouldClampAutonomousXP(Player* bot)
 
     if (it->second.mode == WARBAND_AUTO_MODE_ADVENTURE)
     {
-        it->second.mode = WARBAND_AUTO_MODE_GATHER;
-        CharacterDatabase.Execute(
-            "UPDATE soulcore_warband_autonomous SET mode = {} WHERE guid = {}",
-            uint32(WARBAND_AUTO_MODE_GATHER), guidLow);
-        LOG_INFO("playerbots",
-                 "[WarbandAutonomous] Alt {} (GUID {}) caught up to account max level {}, auto-shifting mode 1->2 (gather/daily)",
-                 bot->GetName(), guidLow, uint32(it->second.maxOwnerLevel));
+        // ShouldClampAutonomousXP runs on MapUpdate worker threads (OnPlayerGiveXP).
+        // Never mutate m_records or reset strategies here: queue for single-threaded world-tick handling
+        // before SyncFromDB() so m_records stays strictly read-only during parallel MapUpdate.
+        std::lock_guard<std::mutex> lock(m_pendingModeRefreshMutex);
+        m_pendingAutoGatherShiftGuids.insert(guidLow);
     }
 
     return true;
@@ -1222,9 +1343,13 @@ bool WarbandAutonomousMgr::TryBoardRealFlightTowards(Player* bot, Player* master
     if (dstToMaster + 180.0f >= distToMaster)
         return false;
 
-    uint32 totalCost = 0;
-    std::vector<uint32> route = BuildFactionTaxiRoute(bot, srcNode, dstNode, totalCost);
+    uint32 routeSortCost = 0;
+    std::vector<uint32> route = BuildFactionTaxiRoute(bot, srcNode, dstNode, routeSortCost);
     if (route.size() < 2)
+        return false;
+
+    uint32 exactDbcCost = 0;
+    if (!ComputeExactRouteTaxiCost(route, exactDbcCost))
         return false;
 
     float const distToSrc = bot->GetDistance2d(srcEntry->x, srcEntry->y);
@@ -1265,14 +1390,42 @@ bool WarbandAutonomousMgr::TryBoardRealFlightTowards(Player* bot, Player* master
         return true;
     }
 
-    if (bot->GetMoney() < totalCost)
+    uint32 reimbursedCopper = 0;
+    if (bot->GetMoney() < exactDbcCost)
     {
-        if (now >= m_lastRendezvousNoticeAt[guidLow] + 120)
+        if (!master->GetSession() || master->GetSession()->IsHeadless() || master->GetSession()->IsLoggingOut() ||
+            !bot->GetSession() || bot->GetSession()->IsLoggingOut())
+            return false;
+
+        uint32 const deficit = exactDbcCost - bot->GetMoney();
+        bool const masterCanCover =
+            deficit <= MAX_FLIGHT_REIMBURSE_COPPER &&
+            master->IsInWorld() && bot->IsInWorld() &&
+            master->GetSession()->GetAccountId() == bot->GetSession()->GetAccountId() &&
+            !master->GetTradeData() && !bot->GetTradeData() &&
+            master->GetMoney() >= deficit &&
+            bot->GetMoney() <= static_cast<uint32>(MAX_MONEY_AMOUNT) - deficit;
+
+        if (!masterCanCover)
         {
-            m_lastRendezvousNoticeAt[guidLow] = now;
-            bot->Whisper("我兜里铜币不够买机票啦，正骑马一路跑过来找你！", LANG_UNIVERSAL, master);
+            if (now >= m_lastRendezvousNoticeAt[guidLow] + 120)
+            {
+                m_lastRendezvousNoticeAt[guidLow] = now;
+                std::string reason = "你手头铜币也暂不够代垫";
+                if (master->GetTradeData() || bot->GetTradeData())
+                    reason = "当前正在交易不便代扣路费";
+                else if (deficit > MAX_FLIGHT_REIMBURSE_COPPER)
+                    reason = "本次票价超过自动代垫上限";
+                bot->Whisper("我兜里铜币不够买机票（差" + FormatCopperZh(deficit) + "），" + reason +
+                                 "，我先骑马一路跑过来找你！",
+                             LANG_UNIVERSAL, master);
+            }
+            return false;
         }
-        return false;
+
+        master->ModifyMoney(-static_cast<int32>(deficit));
+        bot->ModifyMoney(static_cast<int32>(deficit));
+        reimbursedCopper = deficit;
     }
 
     for (uint32 nodeId : route)
@@ -1280,10 +1433,32 @@ bool WarbandAutonomousMgr::TryBoardRealFlightTowards(Player* bot, Player* master
 
     if (bot->ActivateTaxiPathTo(route, nullptr, 1))
     {
-        std::string const msg = "我已经搭上从【" + GetLocalizedTaxiNodeName(srcEntry) + "】飞往【" +
-                                GetLocalizedTaxiNodeName(dstEntry) + "】的航班啦，地图上能看到我，落地就骑马赶到！";
+        std::string msg;
+        if (reimbursedCopper > 0)
+        {
+            msg = "我身上路费差" + FormatCopperZh(reimbursedCopper) + "，已由你代垫机票钱，搭上从【" +
+                  GetLocalizedTaxiNodeName(srcEntry) + "】飞往【" + GetLocalizedTaxiNodeName(dstEntry) +
+                  "】的航班啦，地图上能看到我，落地就骑马赶到！";
+            LOG_INFO("playerbots",
+                     "[WarbandAutonomous] Master {} reimbursed {} copper for alt {} real taxi {} -> {}",
+                     master->GetName(), reimbursedCopper, bot->GetName(), srcNode, dstNode);
+        }
+        else
+        {
+            msg = "我已经搭上从【" + GetLocalizedTaxiNodeName(srcEntry) + "】飞往【" +
+                  GetLocalizedTaxiNodeName(dstEntry) + "】的航班啦，地图上能看到我，落地就骑马赶到！";
+        }
         bot->Whisper(msg, LANG_UNIVERSAL, master);
         return true;
+    }
+
+    if (reimbursedCopper > 0)
+    {
+        bot->ModifyMoney(-static_cast<int32>(reimbursedCopper));
+        master->ModifyMoney(static_cast<int32>(reimbursedCopper));
+        LOG_WARN("playerbots",
+                 "[WarbandAutonomous] ActivateTaxiPathTo failed for alt {} ({} -> {}), atomically refunded {} copper to master {}",
+                 bot->GetName(), srcNode, dstNode, reimbursedCopper, master->GetName());
     }
 
     return false;

@@ -385,6 +385,7 @@ public:
     bool FreeMethodLoot;
     int32 LootNeedRollLevel;
     bool LootGreedRollLevel;
+    bool AltBotMixedGroupNeedCap;
     bool LootRollRecipe;
     bool LootRollDisenchant;
     std::string AutoPickReward;

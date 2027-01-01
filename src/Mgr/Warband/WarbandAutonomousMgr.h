@@ -10,6 +10,7 @@
 #include "ObjectGuid.h"
 #include "PlayerbotMgr.h"
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -67,6 +68,7 @@ public:
     // Routing predicates for PlayerbotHolder / AiFactory / PlayerbotAI / Security
     bool IsPendingOrManaged(ObjectGuid guid) const;
     bool IsAutonomousAlt(Player const* player) const;
+    uint8 GetAutonomousMode(Player const* player) const;
     bool HasSameAccountHumanInGroup(Player const* bot) const;
     bool CanAcceptGroupInviteFrom(Player* bot, Player* inviter) const;
     void EnforceStrangerGroupGuardrails(Player* bot, char const* reasonMsg = nullptr);
@@ -106,6 +108,8 @@ private:
     void TickSpawnEligibleOfflineAlts(uint64 now);
     void FlushBotSummaryToDB(Player* bot, uint32 offlineDrainSec, bool forceSavePlayer);
     void RestAndLogoutExhaustedBot(Player* bot);
+    void RefreshOnlineBotModeStrategies(Player* bot);
+    void ProcessPendingAutoGatherShifts();
 
     bool TryBoardRealFlightTowards(Player* bot, Player* master, uint64 now);
 
@@ -139,6 +143,8 @@ private:
     std::unordered_map<uint32, uint64> m_lastFlightAttemptAt;      // guidLow -> unix ts
     std::unordered_map<uint32, uint64> m_lastRendezvousHearthAt;   // guidLow -> unix ts
     std::unordered_map<uint32, uint64> m_lastRendezvousNoticeAt;   // guidLow -> unix ts
+    std::mutex m_pendingModeRefreshMutex;
+    std::unordered_set<uint32> m_pendingAutoGatherShiftGuids;
 };
 
 #define sWarbandAutonomousMgr WarbandAutonomousMgr::instance()
