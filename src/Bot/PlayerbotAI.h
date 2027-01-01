@@ -21,11 +21,13 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotSecurity.h"
 #include "PlayerbotTextMgr.h"
+#include "Position.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
 #include "Util.h"
 #include "WorldPacket.h"
 #include <stack>
+#include <string_view>
 #include <unordered_set>
 
 class Action;
@@ -415,8 +417,19 @@ public:
     std::string const HandleRemoteCommand(std::string const command);
     void HandleCommand(uint32 type, std::string const text, Player* fromPlayer);
     void QueueChatResponse(const ChatQueuedReply reply);
+    struct SocialActionRequest
+    {
+        uint32 outboxId = 0;
+        std::string action;
+        std::string argsJson;
+        std::string followupPolicy = "failure_or_major";
+        bool voluntary = false;
+    };
     bool StartSocialPlan(Player* recipient, uint32 requestId, std::string const& intent, bool voluntary = false);
+    bool StartSocialAction(Player* recipient, SocialActionRequest const& request);
+    std::string BuildSocialContextJson(Player* player, std::string_view addressMode) const;
     std::string DescribeSocialPlan() const;
+    void NotifySocialDuelEnd(Player* opponent, bool botWon, bool fled);
     void HandleBotOutgoingPacket(WorldPacket const& packet);
     void HandleMasterIncomingPacket(WorldPacket const& packet);
     void HandleMasterOutgoingPacket(WorldPacket const& packet);
@@ -655,31 +668,48 @@ private:
     static void _fillGearScoreData(Player* player, Item* item, std::vector<uint32>* gearScore, uint32& twoHandScore,
                                    bool mixed = false);
     bool IsTellAllowed(PlayerbotSecurityLevel securityLevel = PLAYERBOT_SECURITY_ALLOW_ALL);
-    enum class SocialPhase { Prepare, Casting, Approach, Trading };
+    enum class SocialPhase { Prepare, Casting, Approach, Trading, Following, Leading, Summoning };
     struct SocialPlan
     {
         ObjectGuid recipient;
         ObjectGuid item;
         ObjectGuid enemy;
         std::string intent;
+        std::string actionName;
+        std::string followupPolicy;
+        std::string leadPoi;
+        Position leadTarget;
         uint32 requestId = 0;
         uint32 started = 0;
         uint32 spell = 0;
         uint32 product = 0;
+        uint32 goldCopper = 0;
+        uint32 itemEntry = 0;
+        uint32 itemCount = 0;
+        uint32 durationMs = 0;
         uint32 before = 0;
         uint32 nextCheckMs = 0;
+        uint32 waitSince = 0;
         SocialPhase phase = SocialPhase::Prepare;
         bool voluntary = false;
         bool offered = false;
         bool moved = false;
+        bool waiting = false;
+        bool summonAssisted = false;
     };
     SocialPlan _social;
     std::string _lastSocialResult;
     uint32 _lastSocialTime = 0;
+    uint32 _lastSocialDuelOutboxId = 0;
+    ObjectGuid _lastSocialDuelOpponent;
+    std::string _lastSocialDuelFollowup;
+    uint32 _lastSocialDuelStarted = 0;
     bool OwnsSocialTrade() const;
-    bool FinishSocialPlan(char const* result, char const* reply = nullptr);
+    bool FinishSocialPlan(char const* status, char const* reasonCode, std::string const& detailJson = "{}");
     bool UpdateSocialPlan(uint32 elapsed);
     bool UpdateSocialTrade(Player* recipient);
+    bool UpdateSocialMovement(Player* recipient);
+    bool UpdateSocialSummon(Player* recipient);
     bool VerifySocialCast(Player* recipient);
     void UpdateAIGroupMaster();
     Item* FindItemInInventory(std::function<bool(ItemTemplate const*)> checkItem) const;
