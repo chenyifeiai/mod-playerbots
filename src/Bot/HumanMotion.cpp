@@ -209,10 +209,11 @@ bool TryConsumeHopBudget(uint32 viewerGuid, uint32 nowMs)
     return false;
 }
 
-uint32 FindRecentTeammateJumpMs(Player const* bot, PlayerbotAI const* ai, uint32 nowMs, uint32 lastSeenMs)
+uint32 FindRecentTeammateJumpMs(Player const* bot, PlayerbotAI* ai, uint32 nowMs, uint32 lastSeenMs)
 {
     uint32 const myGroupGuid = bot->GetGroup() ? bot->GetGroup()->GetGUID().GetCounter() : 0u;
-    uint32 const myMasterGuid = ai->GetMaster() ? ai->GetMaster()->GetGUID().GetCounter() : 0u;
+    Player* master = ai->GetMaster();
+    uint32 const myMasterGuid = master ? master->GetGUID().GetCounter() : 0u;
     if (!myGroupGuid && !myMasterGuid)
         return 0;
 
