@@ -386,6 +386,8 @@ public:
     int32 LootNeedRollLevel;
     bool LootGreedRollLevel;
     bool AltBotMixedGroupNeedCap;
+    bool WildInvitePacingEnable;
+    uint32 WildInviteDeclineCooldownSec;
     bool LootRollRecipe;
     bool LootRollDisenchant;
     std::string AutoPickReward;

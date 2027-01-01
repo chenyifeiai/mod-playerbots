@@ -13,6 +13,7 @@
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
+#include "WildInvitePacingMgr.h"
 #include "WorldSession.h"
 
 bool LootRollAction::Execute(Event /*event*/)
@@ -123,6 +124,32 @@ bool LootRollAction::Execute(Event /*event*/)
             }
             if (hasOtherAccountHuman)
                 vote = sPlayerbotAIConfig.LootGreedRollLevel ? GREED : PASS;
+        }
+
+        // Familiar/friend wild RandomBot dungeon courtesy: yield NEED -> GREED on marginal upgrades or BoE green/blue
+        // when grouped with a real-human friend/familiar (pure in-memory lookup, zero DB query in MapUpdate).
+        if (vote == NEED && sRandomPlayerbotMgr.IsRandomBot(bot))
+        {
+            bool const isMarginalOrBoe =
+                (usage == ITEM_USAGE_BAD_EQUIP) ||
+                (proto->Bonding != BIND_WHEN_PICKED_UP && proto->Quality <= ITEM_QUALITY_RARE);
+            if (isMarginalOrBoe)
+            {
+                bool hasFamiliarHuman = false;
+                for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
+                {
+                    Player* member = gref->GetSource();
+                    if (!member || member == bot || !member->GetSession() || member->GetSession()->IsHeadless())
+                        continue;
+                    if (sWildInvitePacingMgr.IsFamiliarOrFriend(bot, member))
+                    {
+                        hasFamiliarHuman = true;
+                        break;
+                    }
+                }
+                if (hasFamiliarHuman)
+                    vote = sPlayerbotAIConfig.LootGreedRollLevel ? GREED : PASS;
+            }
         }
 
         // A refused Need becomes Greed (if allowed). A refused Disenchant or Greed falls back safely.

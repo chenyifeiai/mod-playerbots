@@ -337,6 +337,17 @@ Playerbots.LootGreedRollLevel = 0
 # Default: 1 (enabled)
 Playerbots.AltBotMixedGroupNeedCap = 1
 
+#
+#    Playerbots.WildInvitePacing.Enable
+#        Enable natural non-blocking reaction pacing for real-human blind invites to wild RandomBots:
+#        familiars/friends/voluntary LFG applicants accept in 1-3s; cold strangers in combat/BG/instance
+#        politely decline; idle strangers follow 55% delayed accept / 25% whisper question / 20% polite decline
+#        with per-(bot, player) decline cooldown memory.
+#        Default: 1
+#
+Playerbots.WildInvitePacing.Enable = 1
+Playerbots.WildInvitePacing.DeclineCooldownSec = 600
+
 # Enable bots to roll on recipes. Will NEED on learnable profession recipes they don't already know
 # Bots will roll GREED on BoE recipes they can't learn if LootRollGreed is enabled.
 # Default: 0 (disabled)
@@ -2836,6 +2847,7 @@ Playerbots.WarbandAutonomous.MaxConcurrent = 100
 Playerbots.WarbandAutonomous.MaxPerAccount = 4
 Playerbots.WarbandAutonomous.GraceSeconds = 120
 Playerbots.WarbandAutonomous.FlushSeconds = 60
+Playerbots.WarbandAutonomous.MaxEnergySec = 14400
 Playerbots.WarbandAutonomous.LoadCircuitBreaker = 8.5
 Playerbots.WarbandAutonomous.LoadRecover = 6.8
 Playerbots.WarbandAutonomous.MaxDiffMs = 180

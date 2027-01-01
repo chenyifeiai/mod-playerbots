@@ -43,7 +43,7 @@ namespace
     constexpr uint32 HOMESTEAD_MAP_ID = 920;
     constexpr uint32 SPELL_HEARTHSTONE = 8690;
     constexpr uint32 DEFAULT_STARTER_ENERGY_SEC = 7200; // 2h default floor when enabled without prior feast
-    constexpr uint32 MAX_ENERGY_CAP_SEC = 28800;        // 8h cap
+    constexpr uint32 DEFAULT_MAX_ENERGY_CAP_SEC = 14400; // Route B default 4h offline cap
     constexpr uint32 MAX_FLIGHT_REIMBURSE_COPPER = 500000; // 50g hard safety cap per master-reimbursed flight
 
     std::string FormatCopperZh(uint32 copper)
@@ -231,6 +231,9 @@ void WarbandAutonomousMgr::ReloadConfig()
     m_maxPerAccount      = sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.MaxPerAccount", 4);
     m_graceSeconds       = sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.GraceSeconds", 120);
     m_flushSeconds       = std::max<uint32>(15, sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.FlushSeconds", 60));
+    m_maxEnergySec       = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.MaxEnergySec", DEFAULT_MAX_ENERGY_CAP_SEC),
+        1800, 28800);
     m_loadCircuitBreaker = static_cast<double>(sConfigMgr->GetOption<float>("Playerbots.WarbandAutonomous.LoadCircuitBreaker", 8.5f));
     m_loadRecover        = static_cast<double>(sConfigMgr->GetOption<float>("Playerbots.WarbandAutonomous.LoadRecover", 6.8f));
     m_maxDiffMs          = sConfigMgr->GetOption<uint32>("Playerbots.WarbandAutonomous.MaxDiffMs", 180);
@@ -271,7 +274,7 @@ void WarbandAutonomousMgr::SyncFromDB()
             rec.guidLow           = f[0].Get<uint32>();
             rec.accountId         = f[1].Get<uint32>();
             rec.mode              = f[2].Get<uint8>();
-            rec.energySec         = std::min<uint32>(MAX_ENERGY_CAP_SEC, f[3].Get<uint32>());
+            rec.energySec         = std::min<uint32>(m_maxEnergySec, f[3].Get<uint32>());
             rec.maxOwnerLevel     = std::max<uint8>(1, f[4].Get<uint8>());
             rec.lastHumanLogoutAt = f[5].Get<uint64>();
             rec.lastMap           = f[6].Get<uint32>();
@@ -1558,7 +1561,7 @@ bool WarbandAutonomousMgr::SetCharacterAutonomousMode(std::string const& charNam
     if (auto it = m_records.find(guidLow); it != m_records.end() && it->second.energySec > 0)
         newEnergy = it->second.energySec;
     if (energyOverrideSec >= 0)
-        newEnergy = std::min<uint32>(MAX_ENERGY_CAP_SEC, static_cast<uint32>(energyOverrideSec));
+        newEnergy = std::min<uint32>(m_maxEnergySec, static_cast<uint32>(energyOverrideSec));
 
     CharacterDatabase.DirectExecute(
         "INSERT INTO soulcore_warband_autonomous "

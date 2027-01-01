@@ -119,6 +119,7 @@ private:
     uint32 m_maxPerAccount = 4;
     uint32 m_graceSeconds = 120;
     uint32 m_flushSeconds = 60;
+    uint32 m_maxEnergySec = 14400; // Route B: default 4h offline energy cap
     double m_loadCircuitBreaker = 8.5;
     double m_loadRecover = 6.8;
     uint32 m_maxDiffMs = 180;

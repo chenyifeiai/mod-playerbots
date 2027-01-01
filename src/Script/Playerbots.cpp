@@ -34,6 +34,7 @@
 #include "ServerScript.h"
 #include "SessionScript.h"
 #include "WarbandAutonomousMgr.h"
+#include "WildInvitePacingMgr.h"
 #include "World.h"
 #include "WorldScript.h"
 #include "cmath"
@@ -303,6 +304,13 @@ public:
         if (botAI == nullptr)
         {
             return true;
+        }
+
+        // Record recent real-human whisper to wild RandomBot so subsequent group invite (or reply to inquiry) accepts smoothly
+        if (player && receiver && player->GetSession() && !player->GetSession()->IsHeadless() &&
+            sRandomPlayerbotMgr.IsRandomBot(receiver))
+        {
+            sWildInvitePacingMgr.RecordRecentWhisper(receiver->GetGUID().GetCounter(), player->GetGUID().GetCounter());
         }
 
         botAI->HandleCommand(type, msg, player);
@@ -675,6 +683,7 @@ public:
         GatherNodeMgr::instance().Load();
 
         sWarbandAutonomousMgr.Initialize();
+        sWildInvitePacingMgr.Initialize();
 
         LOG_INFO("server.loading", "Playerbots World Thread Processor initialized");
     }
@@ -687,6 +696,7 @@ public:
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
         sWarbandAutonomousMgr.UpdateAI(diff);  // Autonomous warband lifecycle & load circuit breaker
+        sWildInvitePacingMgr.UpdateWorld(diff);  // World thread only: sync LFG tickets & familiar pairs, prune cooldowns
         HumanMotion::UpdateViewerSnapshot();   // World thread only: refresh POD real-viewer cache every 500ms
     }
 

@@ -9,6 +9,7 @@
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "WarbandAutonomousMgr.h"
+#include "WildInvitePacingMgr.h"
 
 PlayerbotSecurity::PlayerbotSecurity(Player* const bot) : bot(bot)
 {
@@ -16,7 +17,8 @@ PlayerbotSecurity::PlayerbotSecurity(Player* const bot) : bot(bot)
         account = sCharacterCache->GetCharacterAccountIdByGuid(bot->GetGUID());
 }
 
-PlayerbotSecurityLevel PlayerbotSecurity::LevelFor(Player* from, DenyReason* reason, bool ignoreGroup)
+PlayerbotSecurityLevel PlayerbotSecurity::LevelFor(Player* from, DenyReason* reason, bool ignoreGroup,
+                                                   bool allowVoluntaryInviteTicket)
 {
     // Basic pointer validity checks
     if (!bot || !from || !from->GetSession())
@@ -90,7 +92,16 @@ PlayerbotSecurityLevel PlayerbotSecurity::LevelFor(Player* from, DenyReason* rea
         if (sPlayerbotAIConfig.GroupInvitationPermission <= 1)
         {
             int32 levelDiff = int32(bot->GetLevel()) - int32(from->GetLevel());
-            if (levelDiff > 5)
+            int32 maxAllowedDiff = 5;
+            if (allowVoluntaryInviteTicket)
+            {
+                uint8 const ticketMax = sWildInvitePacingMgr.GetVoluntaryTicketMaxLvAbove(
+                    bot->GetGUID().GetCounter(), from->GetGUID().GetCounter());
+                if (ticketMax > 5)
+                    maxAllowedDiff = static_cast<int32>(std::min<uint8>(ticketMax, 8));
+            }
+
+            if (levelDiff > maxAllowedDiff)
             {
                 if (!bot->GetGuildId() || bot->GetGuildId() != from->GetGuildId())
                 {
@@ -191,14 +202,15 @@ PlayerbotSecurityLevel PlayerbotSecurity::LevelFor(Player* from, DenyReason* rea
     return PLAYERBOT_SECURITY_TALK;
 }
 
-bool PlayerbotSecurity::CheckLevelFor(PlayerbotSecurityLevel level, bool silent, Player* from, bool ignoreGroup)
+bool PlayerbotSecurity::CheckLevelFor(PlayerbotSecurityLevel level, bool silent, Player* from, bool ignoreGroup,
+                                      bool allowVoluntaryInviteTicket)
 {
     // If something is wrong with the pointers, we silently refuse
     if (!bot || !from || !from->GetSession())
         return false;
 
     DenyReason reason = PLAYERBOT_DENY_NONE;
-    PlayerbotSecurityLevel realLevel = LevelFor(from, &reason, ignoreGroup);
+    PlayerbotSecurityLevel realLevel = LevelFor(from, &reason, ignoreGroup, allowVoluntaryInviteTicket);
 
     if (realLevel >= level || from == bot)
         return true;

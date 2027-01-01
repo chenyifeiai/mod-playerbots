@@ -677,6 +677,10 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
         nonCombatEngine->removeStrategy("lfg", false);
         nonCombatEngine->removeStrategy("bg", false);
         nonCombatEngine->removeStrategy("start duel", false);
+        // Route B Redline #2: block unauthorized gold spending via AH/guild bank/trade while autonomous
+        nonCombatEngine->removeStrategy("ah", false);
+        nonCombatEngine->removeStrategy("guild bank", false);
+        nonCombatEngine->removeStrategy("trade", false);
     }
     else
         nonCombatEngine->ChangeStrategy(sPlayerbotAIConfig.NonCombatStrategies);

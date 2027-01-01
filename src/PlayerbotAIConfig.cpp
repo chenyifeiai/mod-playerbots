@@ -769,6 +769,9 @@ bool PlayerbotAIConfig::Initialize()
     LootRollDisenchant = sConfigMgr->GetOption<bool>("Playerbots.LootRollDisenchant", false);
     LootGreedRollLevel = sConfigMgr->GetOption<bool>("Playerbots.LootGreedRollLevel", false);
     AltBotMixedGroupNeedCap = sConfigMgr->GetOption<bool>("Playerbots.AltBotMixedGroupNeedCap", true);
+    WildInvitePacingEnable = sConfigMgr->GetOption<bool>("Playerbots.WildInvitePacing.Enable", true);
+    WildInviteDeclineCooldownSec = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.WildInvitePacing.DeclineCooldownSec", 600), 60, 3600);
     AutoPickReward = sConfigMgr->GetOption<std::string>("Playerbots.AutoPickReward", "yes");
     AutoEquipUpgradeLoot = sConfigMgr->GetOption<bool>("Playerbots.AutoEquipUpgradeLoot", true);
     EquipUpgradeThreshold = sConfigMgr->GetOption<float>("Playerbots.EquipUpgradeThreshold", 1.1f);
