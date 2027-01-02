@@ -8,6 +8,7 @@
 #include "Event.h"
 #include "ItemCountValue.h"
 #include "Playerbots.h"
+#include "WarbandAutonomousMgr.h"
 #include <algorithm>
 
 namespace
@@ -57,7 +58,11 @@ void DestroyItemAction::DestroyItem(FindItemVisitor* visitor)
     }
 }
 
-bool SmartDestroyItemAction::isUseful() { return !IsRealPlayer(botAI->GetMaster()); }
+bool SmartDestroyItemAction::isUseful()
+{
+    return !IsRealPlayer(botAI->GetMaster()) && !sWarbandAutonomousMgr.IsAutonomousAlt(bot) &&
+           (sRandomPlayerbotMgr.IsRandomBot(bot) || botAI->HasGameClientMaster());
+}
 
 bool SmartDestroyItemAction::Execute(Event /*event*/)
 {

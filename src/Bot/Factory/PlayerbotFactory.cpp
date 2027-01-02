@@ -42,6 +42,7 @@
 #include "StatsWeightCalculator.h"
 #include "SpellMgr.h"
 #include "Trainer.h"
+#include "WarbandAutonomousMgr.h"
 #include "World.h"
 #include <array>
 #include <unordered_set>
@@ -258,7 +259,13 @@ bool PlayerbotFactory::IsTrainerSpellAllowedForBot(Player* bot, Trainer::Trainer
     if (!bot || !trainer || !trainerSpell)
         return false;
 
-    if (trainer->GetTrainerType() != Trainer::Type::Tradeskill || !sRandomPlayerbotMgr.IsRandomBot(bot))
+    if (trainer->GetTrainerType() != Trainer::Type::Tradeskill)
+        return true;
+
+    if (sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return false;
+
+    if (!sRandomPlayerbotMgr.IsRandomBot(bot))
         return true;
 
     uint16 const skillId = GetTrainerSpellTradeSkill(trainerSpell);
@@ -828,6 +835,14 @@ void PlayerbotFactory::Prepare()
 
 void PlayerbotFactory::Randomize(bool incremental)
 {
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+    {
+        if (bot)
+            LOG_WARN("playerbots", "Blocked PlayerbotFactory::Randomize on warband autonomous alt {} (GUID {})",
+                     bot->GetName(), bot->GetGUID().GetCounter());
+        return;
+    }
+
     // if (sPlayerbotAIConfig.DisableRandomLevels)
     //     return;
 
@@ -1110,6 +1125,14 @@ void PlayerbotFactory::Randomize(bool incremental)
 
 void PlayerbotFactory::Refresh()
 {
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+    {
+        if (bot)
+            LOG_WARN("playerbots", "Blocked PlayerbotFactory::Refresh on warband autonomous alt {} (GUID {})",
+                     bot->GetName(), bot->GetGUID().GetCounter());
+        return;
+    }
+
     // Prepare();
     // if (!sPlayerbotAIConfig.EquipAndSpecPersistence ||
     //     bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel)
@@ -3405,6 +3428,9 @@ void PlayerbotFactory::UpdateTradeSkills()
 
 void PlayerbotFactory::InitSkills()
 {
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return;
+
     //uint32 maxValue = level * 5; //not used, line marked for removal.
     bot->UpdateSkillsForLevel();
 
@@ -3575,6 +3601,9 @@ void PlayerbotFactory::SetRandomSkill(uint16 id)
 
 void PlayerbotFactory::InitAvailableSpells()
 {
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return;
+
     if (trainerIdCache[bot->getClass()].empty())
     {
         CreatureTemplateContainer const* creatureTemplateContainer = sObjectMgr->GetCreatureTemplates();
@@ -3722,6 +3751,9 @@ void PlayerbotFactory::InitClassSpells()
 
 void PlayerbotFactory::InitSpecialSpells()
 {
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return;
+
     for (std::vector<uint32>::iterator i = sPlayerbotAIConfig.RandomBotSpellIds.begin();
          i != sPlayerbotAIConfig.RandomBotSpellIds.end(); ++i)
     {
@@ -5733,7 +5765,7 @@ void PlayerbotFactory::InitKeyring()
 }
 void PlayerbotFactory::InitReputation()
 {
-    if (!bot)
+    if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
         return;
 
     if (bot->GetLevel() < 70)

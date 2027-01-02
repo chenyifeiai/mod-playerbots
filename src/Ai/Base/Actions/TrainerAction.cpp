@@ -14,6 +14,7 @@
 #include "Playerbots.h"
 #include "ReputationMgr.h"
 #include "Trainer.h"
+#include "WarbandAutonomousMgr.h"
 
 bool TrainerAction::Execute(Event event)
 {
@@ -32,10 +33,11 @@ bool TrainerAction::Execute(Event event)
     // spells as parameters, check SkipSpellsListAction::parseIds as an example.
     uint32 spellId = chat->parseSpell(param);
 
-    bool learnSpells = param.find("learn") != std::string::npos || sRandomPlayerbotMgr.IsRandomBot(bot) ||
-                       (sPlayerbotAIConfig.AllowLearnTrainerSpells &&
-                        // TODO: Rewrite to only exclude start primary profession skills and make config dependent.
-                        (trainer->GetTrainerType() != Trainer::Type::Tradeskill || !IsRealPlayer(botAI->GetMaster())));
+    bool const isRandomBot = sRandomPlayerbotMgr.IsRandomBot(bot) && !sWarbandAutonomousMgr.IsAutonomousAlt(bot);
+    bool const allowTradeskillAutoLearn =
+        trainer->GetTrainerType() != Trainer::Type::Tradeskill || isRandomBot;
+    bool learnSpells = param.find("learn") != std::string::npos || isRandomBot ||
+                       (sPlayerbotAIConfig.AllowLearnTrainerSpells && allowTradeskillAutoLearn);
 
     Iterate(target, learnSpells, spellId);
 
@@ -196,7 +198,7 @@ bool MaintenanceAction::Execute(Event /*event*/)
     botAI->TellMaster("I'm maintaining");
     PlayerbotFactory factory(bot, bot->GetLevel());
 
-    if (!botAI->IsAltBot())
+    if (sRandomPlayerbotMgr.IsRandomBot(bot) && !botAI->IsAltBot() && !sWarbandAutonomousMgr.IsAutonomousAlt(bot))
     {
         factory.InitAttunementQuests();
         factory.InitBags(false);

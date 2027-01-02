@@ -42,6 +42,7 @@
 #include "Timer.h"
 #include "TravelMgr.h"
 #include "Unit.h"
+#include "WarbandAutonomousMgr.h"
 #include "World.h"
 #include <cmath>
 #include "WorldSessionMgr.h"
@@ -2045,6 +2046,14 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
 
 void RandomPlayerbotMgr::Revive(Player* player)
 {
+    if (!player || !IsRandomBot(player) || sWarbandAutonomousMgr.IsAutonomousAlt(player))
+    {
+        if (player)
+            LOG_WARN("playerbots", "Blocked RandomPlayerbotMgr::Revive on non-random bot {} (GUID {})",
+                     player->GetName(), player->GetGUID().GetCounter());
+        return;
+    }
+
     uint32 bot = player->GetGUID().GetCounter();
 
     // LOG_INFO("playerbots", "Bot {} revived", player->GetName().c_str());
@@ -2717,6 +2726,14 @@ uint32 RandomPlayerbotMgr::GetZoneLevel(uint16 mapId, float teleX, float teleY, 
 
 void RandomPlayerbotMgr::Refresh(Player* bot)
 {
+    if (!bot || !IsRandomBot(bot) || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+    {
+        if (bot)
+            LOG_WARN("playerbots", "Blocked RandomPlayerbotMgr::Refresh on non-random bot {} (GUID {})",
+                     bot->GetName(), bot->GetGUID().GetCounter());
+        return;
+    }
+
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
     if (!botAI)
         return;
