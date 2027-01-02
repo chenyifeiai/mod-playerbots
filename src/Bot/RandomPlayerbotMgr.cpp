@@ -3648,6 +3648,9 @@ void RandomPlayerbotMgr::OnBotLoginInternal(Player* const bot)
         }
     }
 
+    // Self-heal any random bot that previously retained over-cap talents after a level downgrade.
+    PlayerbotFactory::SanitizeOverCapTalents(bot);
+
     // Run guild recovery/assignment at login to handle empty guild tables after restart.
     if (sPlayerbotAIConfig.RandomBotGuildCount > 0)
     {

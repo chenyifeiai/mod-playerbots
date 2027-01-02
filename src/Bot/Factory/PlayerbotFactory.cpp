@@ -833,6 +833,45 @@ void PlayerbotFactory::Prepare()
     }
 }
 
+bool PlayerbotFactory::HasOverCapTalents(Player const* bot)
+{
+    if (!bot)
+        return false;
+
+    uint8 specPoints[3] = {0, 0, 0};
+    bot->GetTalentTreePoints(specPoints);
+    uint32 const spentPoints = uint32(specPoints[0]) + uint32(specPoints[1]) + uint32(specPoints[2]);
+    return spentPoints > bot->CalculateTalentsPoints();
+}
+
+bool PlayerbotFactory::SanitizeOverCapTalents(Player* bot)
+{
+    if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot) || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
+        return false;
+
+    if (!HasOverCapTalents(bot))
+        return false;
+
+    uint8 specPoints[3] = {0, 0, 0};
+    bot->GetTalentTreePoints(specPoints);
+    uint32 const spentBefore = uint32(specPoints[0]) + uint32(specPoints[1]) + uint32(specPoints[2]);
+    uint32 const maxAllowed = bot->CalculateTalentsPoints();
+
+    LOG_WARN("playerbots",
+             "Sanitizing over-cap talents for random bot {} (GUID {}, level {}): spent {} > max {}.",
+             bot->GetName(), bot->GetGUID().GetCounter(), bot->GetLevel(), spentBefore, maxAllowed);
+
+    PlayerbotFactory factory(bot, bot->GetLevel());
+    uint32 const specIndex = factory.InitTalentsTree(true, true, true);
+    sRandomPlayerbotMgr.SetValue(bot->GetGUID().GetCounter(), "specNo", specIndex + 1);
+    if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+    {
+        PlayerbotRepository::instance().Reset(botAI);
+        botAI->ResetStrategies(false);
+    }
+    return true;
+}
+
 void PlayerbotFactory::Randomize(bool incremental)
 {
     if (!bot || sWarbandAutonomousMgr.IsAutonomousAlt(bot))
@@ -854,8 +893,10 @@ void PlayerbotFactory::Randomize(bool incremental)
     LOG_DEBUG("playerbots", "Resetting player...");
     PerfMonitorOperation* pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Reset");
 
+    bool const leveledDown = (level < oldLevel);
+    bool const overCapTalents = HasOverCapTalents(bot);
     if (!sPlayerbotAIConfig.EquipAndSpecPersistence ||
-        level < uint32(sPlayerbotAIConfig.EquipAndSpecPersistenceLevel))
+        level < uint32(sPlayerbotAIConfig.EquipAndSpecPersistenceLevel) || leveledDown || overCapTalents)
     {
         bot->resetTalents(true);
     }
@@ -867,7 +908,7 @@ void PlayerbotFactory::Randomize(bool incremental)
         ResetQuests();
 
         if (!sPlayerbotAIConfig.EquipAndSpecPersistence ||
-            level < uint32(sPlayerbotAIConfig.EquipAndSpecPersistenceLevel) || level < oldLevel)
+            level < uint32(sPlayerbotAIConfig.EquipAndSpecPersistenceLevel) || leveledDown)
         {
             ClearAllItems();
         }
@@ -928,7 +969,7 @@ void PlayerbotFactory::Randomize(bool incremental)
     pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Talents");
     LOG_DEBUG("playerbots", "Initializing talents...");
     if (!incremental || !sPlayerbotAIConfig.EquipAndSpecPersistence ||
-        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel)
+        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel || leveledDown || overCapTalents)
     {
         uint32 specIndex = InitTalentsTree();
         sRandomPlayerbotMgr.SetValue(bot->GetGUID().GetCounter(), "specNo", specIndex + 1);
@@ -976,7 +1017,7 @@ void PlayerbotFactory::Randomize(bool incremental)
     pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Equip");
     LOG_DEBUG("playerbots", "Initializing equipmemt...");
     if (!incremental || !sPlayerbotAIConfig.EquipAndSpecPersistence ||
-        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel)
+        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel || leveledDown)
     {
         InitEquipment(incremental, incremental ? false : sPlayerbotAIConfig.TwoRoundsGearInit);
     }
@@ -1156,10 +1197,26 @@ void PlayerbotFactory::Refresh()
     InitSpecialSpells();
     InitMounts();
     InitKeyring();
+    bool const overCapTalents = HasOverCapTalents(bot);
     if (!sPlayerbotAIConfig.EquipAndSpecPersistence ||
-        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel)
+        bot->GetLevel() < sPlayerbotAIConfig.EquipAndSpecPersistenceLevel || overCapTalents)
     {
-        InitTalentsTree(true, true, true);
+        if (overCapTalents)
+        {
+            LOG_WARN("playerbots",
+                     "Resetting over-cap talents for random bot {} (GUID {}, level {}) during Refresh.",
+                     bot->GetName(), bot->GetGUID().GetCounter(), bot->GetLevel());
+        }
+        uint32 const specIndex = InitTalentsTree(true, true, true);
+        if (overCapTalents)
+        {
+            sRandomPlayerbotMgr.SetValue(bot->GetGUID().GetCounter(), "specNo", specIndex + 1);
+            if (botAI)
+            {
+                PlayerbotRepository::instance().Reset(botAI);
+                botAI->ResetStrategies(false);
+            }
+        }
     }
     if (bot->GetLevel() >= sPlayerbotAIConfig.MinEnchantingBotLevel)
         ApplyEnchantAndGemsNew();
@@ -1808,7 +1865,7 @@ uint32 PlayerbotFactory::InitTalentsTree(bool increment /*false*/, bool use_temp
         bot->resetTalents(true);
     }
     // use template if can
-    if (use_template)
+    if (use_template && bot->GetFreeTalentPoints() > 0)
     {
         InitTalentsByTemplate(specTab);
     }
@@ -3826,6 +3883,10 @@ void PlayerbotFactory::InitTalents(uint32 specNo)
 
 void PlayerbotFactory::InitTalentsByTemplate(uint32 specTab)
 {
+    if (!bot || bot->GetFreeTalentPoints() == 0)
+    {
+        return;
+    }
     // if (sPlayerbotAIConfig.ParsedSpecLinkOrder[bot->getClass()][specNo][80].size() == 0)
     // {
     //     return;
@@ -3872,6 +3933,7 @@ void PlayerbotFactory::InitTalentsByTemplate(uint32 specTab)
 
             uint32 talentID = 0;
             uint32 learnLevel = 0;
+            bool hasTargetRank = false;
             std::vector<TalentEntry const*>& spells = spells_row[row];
             if (spells.size() <= 0)
             {
@@ -3890,8 +3952,12 @@ void PlayerbotFactory::InitTalentsByTemplate(uint32 specTab)
                 }
                 if (talentInfo->DependsOn)
                 {
-                    bot->LearnTalent(talentInfo->DependsOn,
-                                     std::min(talentInfo->DependsOnRank, bot->GetFreeTalentPoints() - 1));
+                    uint32 const freePts = bot->GetFreeTalentPoints();
+                    if (freePts > 0)
+                    {
+                        bot->LearnTalent(talentInfo->DependsOn,
+                                         std::min(talentInfo->DependsOnRank, freePts - 1));
+                    }
                 }
                 talentID = talentInfo->TalentID;
 
@@ -3904,9 +3970,17 @@ void PlayerbotFactory::InitTalentsByTemplate(uint32 specTab)
                         break;
                     }
                 }
-                learnLevel = std::min(lvl, bot->GetFreeTalentPoints() + currentTalentRank) - 1;
+                uint32 const totalTarget = std::min(lvl, bot->GetFreeTalentPoints() + currentTalentRank);
+                if (totalTarget > currentTalentRank)
+                {
+                    learnLevel = totalTarget - 1;
+                    hasTargetRank = true;
+                }
             }
-            bot->LearnTalent(talentID, learnLevel);
+            if (talentID != 0 && hasTargetRank && bot->GetFreeTalentPoints() > 0)
+            {
+                bot->LearnTalent(talentID, learnLevel);
+            }
             if (bot->GetFreeTalentPoints() == 0)
             {
                 break;
