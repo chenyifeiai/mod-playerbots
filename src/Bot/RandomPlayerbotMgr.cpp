@@ -576,6 +576,9 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
             }
         }
 
+        if (sPlayerbotAIConfig.FriendPresenceEnable && realPlayerIsLogged)
+            RefreshProtectedFriendCache(maxAllowedBotCount);
+
         if (availableBotCount < maxAllowedBotCount &&
             (sPlayerbotAIConfig.DisabledWithoutRealPlayer == false ||
              (realPlayerIsLogged && DelayLoginBotsTimer != 0 && time(nullptr) >= DelayLoginBotsTimer)))
@@ -583,9 +586,13 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
             AddRandomBots();
         }
     }
-    else if (availableBotCount < maxAllowedBotCount)
+    else
     {
-        AddRandomBots();
+        if (sPlayerbotAIConfig.FriendPresenceEnable)
+            RefreshProtectedFriendCache(maxAllowedBotCount);
+
+        if (availableBotCount < maxAllowedBotCount)
+            AddRandomBots();
     }
 
     // If the randombot population requires a trim this cycle, it is not executed when DisabledWithoutRealPlayer is
@@ -593,6 +600,13 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
     if (availableBotCount > maxAllowedBotCount &&
         (!sPlayerbotAIConfig.DisabledWithoutRealPlayer || realPlayerIsLogged))
         RemoveRandomBots();
+
+    if (sPlayerbotAIConfig.FriendPresenceEnable &&
+        (!sPlayerbotAIConfig.DisabledWithoutRealPlayer ||
+         (realPlayerIsLogged && DelayLoginBotsTimer != 0 && time(nullptr) >= DelayLoginBotsTimer)))
+    {
+        ProcessFriendPresenceIntents(maxAllowedBotCount);
+    }
 
     if (sPlayerbotAIConfig.SyncLevelWithPlayers && !players.empty())
     {
@@ -941,6 +955,14 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
                 hordeChars.push_back(charInfo);
         }
 
+        time_t const nowSec = time(nullptr);
+        if (sPlayerbotAIConfig.FriendPresenceEnable && !_protectedFriendBots.empty())
+        {
+            auto isProtected = [&](CharacterInfo const& c) { return _protectedFriendBots.contains(c.guid); };
+            std::stable_partition(allianceChars.begin(), allianceChars.end(), isProtected);
+            std::stable_partition(hordeChars.begin(), hordeChars.end(), isProtected);
+        }
+
         // Lambda to handle bot login logic
         auto tryLoginBot = [&](CharacterInfo const& charInfo) -> bool
         {
@@ -948,6 +970,9 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
                 GetPlayerBot(charInfo.guid) ||
                 currentBots.contains(charInfo.guid) ||
                 (sPlayerbotAIConfig.DisableDeathKnightLogin && charInfo.rClass == CLASS_DEATH_KNIGHT))
+                return false;
+
+            if (sPlayerbotAIConfig.FriendPresenceEnable && IsBotOnOfflineCooldown(charInfo.guid, nowSec))
                 return false;
 
             SetEventValue(charInfo.guid, "add", 1, YEAR);
@@ -1054,7 +1079,384 @@ bool RandomPlayerbotMgr::IsRemovableBot(Player* bot)
         }
     }
 
+    // Living friend bot presence: protect top-N interacted friends of active humans (capped globally)
+    if (IsBotProtectedFriend(bot->GetGUID().GetCounter(), time(nullptr)))
+        return false;
+
     return true;
+}
+
+bool RandomPlayerbotMgr::IsBotProtectedFriend(uint32 botGuid, time_t now) const
+{
+    if (!sPlayerbotAIConfig.FriendPresenceEnable)
+        return false;
+
+    if (_protectedFriendBots.contains(botGuid))
+        return true;
+
+    auto it = _intentProtectedUntil.find(botGuid);
+    return it != _intentProtectedUntil.end() && it->second > now;
+}
+
+bool RandomPlayerbotMgr::IsBotOnOfflineCooldown(uint32 botGuid, time_t now) const
+{
+    auto it = _botOfflineCooldownUntil.find(botGuid);
+    return it != _botOfflineCooldownUntil.end() && it->second > now;
+}
+
+bool RandomPlayerbotMgr::IsEligibleOfflineRandomBot(uint32 botGuid, bool& outIsAlliance) const
+{
+    if (!botGuid)
+        return false;
+
+    CharacterCacheEntry const* entry =
+        sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(botGuid));
+    if (!entry || !entry->AccountId)
+        return false;
+
+    if (!sPlayerbotAIConfig.IsInRandomAccountList(entry->AccountId) || IsAddClassAccount(entry->AccountId))
+        return false;
+
+    if (sPlayerbotAIConfig.DisableDeathKnightLogin && entry->Class == CLASS_DEATH_KNIGHT)
+        return false;
+
+    outIsAlliance = IsAlliance(entry->Race);
+    return true;
+}
+
+void RandomPlayerbotMgr::MaybeSendTideGoodbyeWhisper(Player* bot, time_t now)
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive())
+        return;
+
+    uint32 const botGuid = bot->GetGUID().GetCounter();
+    auto hit = _recentInteractedHumanByBot.find(botGuid);
+    if (hit == _recentInteractedHumanByBot.end())
+        return;
+
+    auto cdIt = _botGoodbyeCooldownUntil.find(botGuid);
+    if (cdIt != _botGoodbyeCooldownUntil.end() && cdIt->second > now)
+        return;
+
+    // Only occasionally whisper goodbye (~35%) so tide logouts stay organic, never robotic.
+    if (urand(1, 100) > 35)
+        return;
+
+    Player* human = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(hit->second));
+    if (!human || !human->IsInWorld() || !IsRealPlayer(human) || human->GetTeamId() != bot->GetTeamId())
+        return;
+
+    static char const* const kGoodbyeLines[] = {
+        "有点困了先下了，下次再一起",
+        "临时有点事我先下线啦，有空再刷",
+        "先下了哈，明天见",
+        "我先闪了，改天有空再一起打本"
+    };
+    char const* line = kGoodbyeLines[urand(0, 3)];
+    Language lang = bot->GetTeamId() == TEAM_ALLIANCE ? LANG_COMMON : LANG_ORCISH;
+    bot->Whisper(line, lang, human);
+    _botGoodbyeCooldownUntil[botGuid] = now + 4 * HOUR;
+}
+
+void RandomPlayerbotMgr::RefreshProtectedFriendCache(uint32 maxAllowedBotCount, bool force)
+{
+    if (!sPlayerbotAIConfig.FriendPresenceEnable)
+    {
+        _protectedFriendBots.clear();
+        _recentInteractedHumanByBot.clear();
+        return;
+    }
+
+    time_t const now = time(nullptr);
+    if (!force && _lastFriendCacheRefresh &&
+        (now - _lastFriendCacheRefresh) < static_cast<time_t>(sPlayerbotAIConfig.FriendPresenceRefreshIntervalSec))
+        return;
+
+    _lastFriendCacheRefresh = now;
+
+    // Prune expired cooldown/protection maps to keep memory strictly bounded.
+    for (auto it = _intentProtectedUntil.begin(); it != _intentProtectedUntil.end();)
+        it = (it->second <= now) ? _intentProtectedUntil.erase(it) : std::next(it);
+    for (auto it = _botOfflineCooldownUntil.begin(); it != _botOfflineCooldownUntil.end();)
+        it = (it->second <= now) ? _botOfflineCooldownUntil.erase(it) : std::next(it);
+    for (auto it = _botGoodbyeCooldownUntil.begin(); it != _botGoodbyeCooldownUntil.end();)
+        it = (it->second <= now) ? _botGoodbyeCooldownUntil.erase(it) : std::next(it);
+
+    _protectedFriendBots.clear();
+    _recentInteractedHumanByBot.clear();
+
+    uint32 const perHumanCap = sPlayerbotAIConfig.FriendPresenceProtectedPerHuman;
+    uint32 const globalCap = maxAllowedBotCount * sPlayerbotAIConfig.FriendPresenceGlobalCapPercent / 100;
+    if (perHumanCap == 0 || globalCap == 0)
+        return;
+
+    uint32 const decayDays = sPlayerbotAIConfig.FriendPresenceInteractionDecayDays;
+    QueryResult res = CharacterDatabase.Query(
+        "SELECT cs.guid, cs.friend, b.affinity, b.times_grouped, b.encounters, "
+        "TIMESTAMPDIFF(SECOND, b.last_seen, NOW()) AS age_sec, hc.online, hc.race "
+        "FROM character_social cs "
+        "INNER JOIN bot_social_bond b ON b.bot_guid = cs.friend AND b.other_guid = cs.guid "
+        "INNER JOIN characters hc ON hc.guid = cs.guid "
+        "WHERE (cs.flags & 1) <> 0 "
+        "AND b.ignored = 0 "
+        "AND (b.affinity > 0 OR b.times_grouped > 0 OR b.encounters > 0) "
+        "AND b.last_seen >= NOW() - INTERVAL {} DAY "
+        "AND (hc.online = 1 OR hc.logout_time >= UNIX_TIMESTAMP() - 7200)",
+        decayDays);
+
+    if (!res)
+        return;
+
+    struct FriendCandidate
+    {
+        uint32 botGuid;
+        int32 score;
+        int64 ageSec;
+    };
+
+    std::unordered_map<uint32, std::vector<FriendCandidate>> perHuman;
+    std::unordered_map<uint32, int64> recentHumanAgeByBot;
+
+    do
+    {
+        Field* f = res->Fetch();
+        uint32 const humanGuid = f[0].Get<uint32>();
+        uint32 const botGuid = f[1].Get<uint32>();
+        int32 const affinity = f[2].Get<int32>();
+        uint32 const timesGrouped = f[3].Get<uint32>();
+        uint32 const encounters = f[4].Get<uint32>();
+        int64 const ageSec = std::max<int64>(0, f[5].Get<int64>());
+        bool const humanOnline = f[6].Get<uint8>() != 0;
+        uint8 const humanRace = f[7].Get<uint8>();
+
+        // Verify real human owner (not RNDBOT) and eligible same-faction RNDBOT target.
+        uint32 const humanAcc =
+            sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(humanGuid));
+        if (!humanAcc || sPlayerbotAIConfig.IsInRandomAccountList(humanAcc))
+            continue;
+
+        bool botIsAlly = false;
+        if (!IsEligibleOfflineRandomBot(botGuid, botIsAlly))
+            continue;
+        if (IsAlliance(humanRace) != botIsAlly)
+            continue;
+
+        int32 score = std::max<int32>(0, affinity) * 2 + static_cast<int32>(timesGrouped) * 15 +
+                      static_cast<int32>(encounters) * 3;
+        if (ageSec > static_cast<int64>(7 * DAY))
+            score = std::max<int32>(1, score / 2);
+        if (humanOnline)
+            score += 10;
+
+        perHuman[humanGuid].push_back({botGuid, score, ageSec});
+
+        if (humanOnline && ageSec <= 1800)
+        {
+            auto rit = recentHumanAgeByBot.find(botGuid);
+            if (rit == recentHumanAgeByBot.end() || ageSec < rit->second)
+            {
+                recentHumanAgeByBot[botGuid] = ageSec;
+                _recentInteractedHumanByBot[botGuid] = humanGuid;
+            }
+        }
+    } while (res->NextRow());
+
+    // Keep top-N (default 3) per human, then merge and enforce global 5% cap.
+    std::unordered_map<uint32, int32> bestScoreByBot;
+    for (auto& [humanGuid, list] : perHuman)
+    {
+        std::sort(list.begin(), list.end(), [](FriendCandidate const& a, FriendCandidate const& b) {
+            if (a.score != b.score)
+                return a.score > b.score;
+            if (a.ageSec != b.ageSec)
+                return a.ageSec < b.ageSec;
+            return a.botGuid < b.botGuid;
+        });
+
+        uint32 const take = std::min<uint32>(perHumanCap, static_cast<uint32>(list.size()));
+        for (uint32 i = 0; i < take; ++i)
+        {
+            auto it = bestScoreByBot.find(list[i].botGuid);
+            if (it == bestScoreByBot.end() || list[i].score > it->second)
+                bestScoreByBot[list[i].botGuid] = list[i].score;
+        }
+    }
+
+    std::vector<std::pair<uint32, int32>> ranked(bestScoreByBot.begin(), bestScoreByBot.end());
+    std::sort(ranked.begin(), ranked.end(), [](auto const& a, auto const& b) {
+        if (a.second != b.second)
+            return a.second > b.second;
+        return a.first < b.first;
+    });
+
+    uint32 const keepGlobal = std::min<uint32>(globalCap, static_cast<uint32>(ranked.size()));
+    for (uint32 i = 0; i < keepGlobal; ++i)
+        _protectedFriendBots.insert(ranked[i].first);
+}
+
+void RandomPlayerbotMgr::ProcessFriendPresenceIntents(uint32 maxAllowedBotCount)
+{
+    time_t const now = time(nullptr);
+    if (_lastFriendIntentCheck && (now - _lastFriendIntentCheck) < 30)
+        return;
+    _lastFriendIntentCheck = now;
+
+    if (!_friendIntentTableEnsured)
+    {
+        CharacterDatabase.DirectExecute(
+            "CREATE TABLE IF NOT EXISTS `soulcore_friend_presence_intent` ("
+            "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,"
+            "`intent_type` ENUM('reunion','mail_invite','mail_decline') NOT NULL,"
+            "`human_guid` INT UNSIGNED NOT NULL,"
+            "`bot_guid` INT UNSIGNED NOT NULL,"
+            "`team` TINYINT UNSIGNED NOT NULL DEFAULT 0,"
+            "`status` ENUM('pending','consumed','replied','declined','expired','skipped') NOT NULL DEFAULT 'pending',"
+            "`reason` VARCHAR(64) NOT NULL DEFAULT '',"
+            "`payload_json` TEXT NULL,"
+            "`due_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+            "`expires_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+            "`created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+            "`processed_at` TIMESTAMP NULL DEFAULT NULL,"
+            "PRIMARY KEY (`id`),"
+            "KEY `idx_status_type_due` (`status`, `intent_type`, `due_at`),"
+            "KEY `idx_human_type_created` (`human_guid`, `intent_type`, `created_at`),"
+            "KEY `idx_bot_type_created` (`bot_guid`, `intent_type`, `created_at`),"
+            "KEY `idx_expires` (`status`, `expires_at`)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        _friendIntentTableEnsured = true;
+    }
+
+    // Expire overdue pending intents first.
+    CharacterDatabase.Execute(
+        "UPDATE soulcore_friend_presence_intent "
+        "SET status='expired', reason='ttl_expired', processed_at=NOW() "
+        "WHERE status='pending' AND expires_at <= NOW()");
+
+    QueryResult rows = CharacterDatabase.Query(
+        "SELECT id, intent_type, human_guid, bot_guid, team "
+        "FROM soulcore_friend_presence_intent "
+        "WHERE status='pending' AND intent_type IN ('reunion','mail_invite') "
+        "AND due_at <= NOW() AND expires_at > NOW() "
+        "ORDER BY FIELD(intent_type, 'mail_invite', 'reunion'), due_at ASC "
+        "LIMIT 4");
+    if (!rows)
+        return;
+
+    uint32 const globalCap = maxAllowedBotCount * sPlayerbotAIConfig.FriendPresenceGlobalCapPercent / 100;
+    uint32 activeProtectedCount = 0;
+    for (uint32 bGuid : currentBots)
+    {
+        if (IsBotProtectedFriend(bGuid, now))
+            ++activeProtectedCount;
+    }
+
+    do
+    {
+        Field* f = rows->Fetch();
+        uint64 const id = f[0].Get<uint64>();
+        std::string const intentType = f[1].Get<std::string>();
+        uint32 const humanGuid = f[2].Get<uint32>();
+        uint32 const botGuid = f[3].Get<uint32>();
+
+        auto markIntent = [&](char const* newStatus, char const* reason) {
+            CharacterDatabase.Execute(
+                "UPDATE soulcore_friend_presence_intent "
+                "SET status='{}', reason='{}', processed_at=NOW() "
+                "WHERE id={} AND status='pending'",
+                newStatus, reason, id);
+        };
+
+        bool botIsAlly = false;
+        if (!IsEligibleOfflineRandomBot(botGuid, botIsAlly))
+        {
+            markIntent("skipped", "not_rndbot");
+            continue;
+        }
+
+        // Verify real human initiator & same faction.
+        CharacterCacheEntry const* humanEntry =
+            sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(humanGuid));
+        if (!humanEntry || !humanEntry->AccountId || sPlayerbotAIConfig.IsInRandomAccountList(humanEntry->AccountId))
+        {
+            markIntent("skipped", "invalid_human");
+            continue;
+        }
+        if (IsAlliance(humanEntry->Race) != botIsAlly)
+        {
+            markIntent("skipped", "wrong_faction");
+            continue;
+        }
+
+        Player* humanOnline = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(humanGuid));
+        if (intentType == "reunion" && (!humanOnline || !humanOnline->IsInWorld()))
+        {
+            markIntent("skipped", "human_offline");
+            continue;
+        }
+
+        // Already online or queued in currentBots -> consume cleanly without duplicating.
+        if (GetPlayerBot(botGuid) || currentBots.contains(botGuid))
+        {
+            _intentProtectedUntil[botGuid] = std::max<time_t>(_intentProtectedUntil[botGuid], now + 3600);
+            markIntent("consumed", "already_online");
+            continue;
+        }
+
+        // Enforce minimum offline cooldown to prevent artificial login/logout bounce.
+        if (IsBotOnOfflineCooldown(botGuid, now))
+        {
+            markIntent("skipped", "offline_cooldown");
+            continue;
+        }
+
+        // Enforce global 5% social retention ceiling (botGuid is guaranteed not yet in currentBots).
+        if (globalCap == 0 || activeProtectedCount >= globalCap)
+        {
+            markIntent("skipped", "global_cap_reached");
+            continue;
+        }
+
+        // Maintain strict population cap: if at/above target, swap out 1 eligible same-faction removable bot.
+        if (currentBots.size() >= maxAllowedBotCount)
+        {
+            std::vector<ObjectGuid> victims;
+            for (auto const& [vGuid, vBot] : playerBots)
+            {
+                if (!vBot || !IsRandomBot(vBot))
+                    continue;
+                if (IsAlliance(vBot->getRace()) != botIsAlly)
+                    continue;
+                if (!IsRemovableBot(vBot))
+                    continue;
+                victims.push_back(vGuid);
+            }
+
+            if (victims.empty())
+            {
+                markIntent("skipped", "no_swap_victim");
+                continue;
+            }
+
+            ObjectGuid const victimGuid = victims[urand(0, static_cast<uint32>(victims.size() - 1))];
+            uint32 const victimLow = victimGuid.GetCounter();
+            uint32 const cd = urand(sPlayerbotAIConfig.FriendPresenceOfflineCooldownMin,
+                                    sPlayerbotAIConfig.FriendPresenceOfflineCooldownMax);
+            _botOfflineCooldownUntil[victimLow] = now + cd;
+            SetEventValue(victimLow, "add", 0, 0);
+            currentBots.erase(victimLow);
+            LogoutPlayerBot(victimGuid);
+        }
+
+        // Single-scheduler native login path.
+        SetEventValue(botGuid, "add", 1, YEAR);
+        currentBots.insert(botGuid);
+        _intentProtectedUntil[botGuid] = now + 3600;
+        ++activeProtectedCount;
+
+        markIntent("consumed", "scheduled_login");
+        LOG_DEBUG("playerbots", "FriendPresence: scheduled {} login for bot {} (human={})",
+                  intentType, botGuid, humanGuid);
+    } while (rows->NextRow());
 }
 
 // Logs out randombots when the online population is above the target count for this cycle.
@@ -1126,9 +1528,19 @@ uint32 RandomPlayerbotMgr::RemoveRandomBots()
     toLogout.insert(toLogout.end(), hordeBots.begin(), hordeBots.begin() + removeHorde);
 
     // Reuse the same teardown as the 'add' event expiry path from ProcessBot.
+    time_t const logoutNow = time(nullptr);
     for (ObjectGuid guid : toLogout)
     {
         uint32 bot = guid.GetCounter();
+        if (sPlayerbotAIConfig.FriendPresenceEnable)
+        {
+            if (Player* botPlr = GetPlayerBot(guid))
+                MaybeSendTideGoodbyeWhisper(botPlr, logoutNow);
+
+            uint32 const cd = urand(sPlayerbotAIConfig.FriendPresenceOfflineCooldownMin,
+                                    sPlayerbotAIConfig.FriendPresenceOfflineCooldownMax);
+            _botOfflineCooldownUntil[bot] = logoutNow + cd;
+        }
         SetEventValue(bot, "add", 0, 0);
         currentBots.erase(bot);
         LogoutPlayerBot(guid);

@@ -129,6 +129,39 @@ Playerbots.DisabledWithoutRealPlayerLogoutDelay = 300
 # Default: 0 (static)
 Playerbots.RandomBotCountMode = 0
 
+#
+#    Playerbots.FriendPresence.Enable
+#        Description: Enable single-scheduler living friend bot retention, offline cooldown, and intent consumption.
+#        Default: 1
+#
+#    Playerbots.FriendPresence.ProtectedPerHuman
+#        Description: Max interacted friend bots protected from tide downsize per active human player.
+#        Default: 3 (clamped 0..10)
+#
+#    Playerbots.FriendPresence.GlobalCapPercent
+#        Description: Global cap on protected/presence-scheduled friend bots as % of target online bot count.
+#        Default: 5 (clamped 0..20)
+#
+#    Playerbots.FriendPresence.InteractionDecayDays
+#        Description: Only bots with real bot_social_bond interaction within this many days qualify for protection.
+#        Default: 14 (clamped 1..60)
+#
+#    Playerbots.FriendPresence.OfflineCooldownMin / Max
+#        Description: Minimum/maximum offline cooldown (seconds) after a bot is trimmed by tide downsize.
+#        Default: 1800 / 5400 (30-90 minutes)
+#
+#    Playerbots.FriendPresence.RefreshIntervalSec
+#        Description: Interval (seconds) to refresh cached protected friend set from DB.
+#        Default: 300 (5 minutes)
+#
+Playerbots.FriendPresence.Enable = 1
+Playerbots.FriendPresence.ProtectedPerHuman = 3
+Playerbots.FriendPresence.GlobalCapPercent = 5
+Playerbots.FriendPresence.InteractionDecayDays = 14
+Playerbots.FriendPresence.OfflineCooldownMin = 1800
+Playerbots.FriendPresence.OfflineCooldownMax = 5400
+Playerbots.FriendPresence.RefreshIntervalSec = 300
+
 ####################################################################################################
 
 ###################################

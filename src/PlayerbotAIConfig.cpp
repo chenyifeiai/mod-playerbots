@@ -265,6 +265,21 @@ bool PlayerbotAIConfig::Initialize()
                   RandomBotCountMode);
         RandomBotCountMode = 0;
     }
+    FriendPresenceEnable = sConfigMgr->GetOption<bool>("Playerbots.FriendPresence.Enable", true);
+    FriendPresenceProtectedPerHuman =
+        std::min<uint32>(10, sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.ProtectedPerHuman", 3));
+    FriendPresenceGlobalCapPercent =
+        std::min<uint32>(20, sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.GlobalCapPercent", 5));
+    FriendPresenceInteractionDecayDays = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.InteractionDecayDays", 14), 1, 60);
+    FriendPresenceOfflineCooldownMin = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.OfflineCooldownMin", 1800), 60, 86400);
+    FriendPresenceOfflineCooldownMax = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.OfflineCooldownMax", 5400), 60, 86400);
+    if (FriendPresenceOfflineCooldownMin > FriendPresenceOfflineCooldownMax)
+        std::swap(FriendPresenceOfflineCooldownMin, FriendPresenceOfflineCooldownMax);
+    FriendPresenceRefreshIntervalSec = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.FriendPresence.RefreshIntervalSec", 300), 60, 1800);
     RandomBotUpdateInterval = sConfigMgr->GetOption<int32>("Playerbots.RandomBotUpdateInterval", 20);
     RandomBotCountChangeMinInterval =
         sConfigMgr->GetOption<int32>("Playerbots.RandomBotCountChangeMinInterval", 30 * MINUTE);

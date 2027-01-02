@@ -166,6 +166,13 @@ public:
     float RandomBotRpgChance;
     uint32 MinRandomBots, MaxRandomBots;
     uint32 RandomBotCountMode;
+    bool FriendPresenceEnable;
+    uint32 FriendPresenceProtectedPerHuman;
+    uint32 FriendPresenceGlobalCapPercent;
+    uint32 FriendPresenceInteractionDecayDays;
+    uint32 FriendPresenceOfflineCooldownMin;
+    uint32 FriendPresenceOfflineCooldownMax;
+    uint32 FriendPresenceRefreshIntervalSec;
     uint32 RandomBotUpdateInterval, RandomBotCountChangeMinInterval, RandomBotCountChangeMaxInterval;
     uint32 RandomBotCountMinTime, RandomBotCountMaxTime;
     uint32 MinRandomBotRandomizeTime, MaxRandomBotRandomizeTime;

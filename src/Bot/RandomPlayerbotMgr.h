@@ -276,6 +276,13 @@ private:
     uint32 RemoveRandomBots();
     uint32 GetScheduledBotCount();
     bool IsRemovableBot(Player* bot);
+    // Living friend bot presence (single-scheduler state, world-thread only)
+    void RefreshProtectedFriendCache(uint32 maxAllowedBotCount, bool force = false);
+    void ProcessFriendPresenceIntents(uint32 maxAllowedBotCount);
+    bool IsBotProtectedFriend(uint32 botGuid, time_t now) const;
+    bool IsBotOnOfflineCooldown(uint32 botGuid, time_t now) const;
+    bool IsEligibleOfflineRandomBot(uint32 botGuid, bool& outIsAlliance) const;
+    void MaybeSendTideGoodbyeWhisper(Player* bot, time_t now);
     bool ProcessBot(uint32 bot);
     void ScheduleRandomize(uint32 bot, uint32 time);
     void RandomTeleport(Player* bot);
@@ -304,6 +311,16 @@ private:
     // Account lists
     std::vector<uint32> rndBotTypeAccounts;             // Accounts marked as RNDbot (type 1)
     std::vector<uint32> addClassTypeAccounts;           // Accounts marked as AddClass (type 2)
+
+    // Living friend bot presence caches (world-thread only)
+    time_t _lastFriendCacheRefresh = 0;
+    time_t _lastFriendIntentCheck = 0;
+    bool _friendIntentTableEnsured = false;
+    std::unordered_set<uint32> _protectedFriendBots;
+    std::unordered_map<uint32, time_t> _intentProtectedUntil;
+    std::unordered_map<uint32, time_t> _botOfflineCooldownUntil;
+    std::unordered_map<uint32, uint32> _recentInteractedHumanByBot;
+    std::unordered_map<uint32, time_t> _botGoodbyeCooldownUntil;
 
     //void ScaleBotActivity();      // Deprecated function
     static inline uint32 NowSeconds() { return static_cast<uint32>(GameTime::GetGameTime().count()); }
